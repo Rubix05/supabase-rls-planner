@@ -145,33 +145,33 @@ function readToml(text) {
 function checkSettings(text) {
   const c = readToml(text);
   const found = [];
-  const add = (id, level, message) => found.push({ id, level, text: message });
+  const add = (id, level, message, fix) => found.push({ id, level, text: message, fix: '# in supabase/config.toml, then set the same in the Supabase dashboard\n' + fix, fixKind: 'toml' });
   const length = c['auth.minimum_password_length'];
   if (!(length >= 8))
-    add('short_password', 'medium', `Passwords can be as short as ${typeof length === 'number' ? length : 6} characters. Ask for at least 8.`);
+    add('short_password', 'medium', `Passwords can be as short as ${typeof length === 'number' ? length : 6} characters. Ask for at least 8.`, '[auth]\nminimum_password_length = 8');
   if (c['auth.enable_anonymous_sign_ins'] === true)
-    add('anonymous_sign_in', 'medium', 'Anonymous sign-ins are on. Each one counts as a signed-in person, so rules written "for signed-in people" also let them in.');
+    add('anonymous_sign_in', 'medium', 'Anonymous sign-ins are on. Each one counts as a signed-in person, so rules written "for signed-in people" also let them in.', '[auth]\nenable_anonymous_sign_ins = false');
   const wide = (c['auth.additional_redirect_urls'] || []).filter((u) => {
     const host = (/^[a-z]+:\/\/([^/]*)/i.exec(u)?.[1] ?? u).replaceAll('*', '');
     return u.includes('*') && host.split('.').filter(Boolean).length < 2;
   });
   if (wide.length)
-    add('wide_redirect', 'medium', `After sign-in, people can be sent to almost any address (${wide.join(', ')}). A fake site could use that to catch sign-in links. List your own addresses only.`);
+    add('wide_redirect', 'medium', `After sign-in, people can be sent to almost any address (${wide.join(', ')}). A fake site could use that to catch sign-in links. List your own addresses only.`, '[auth]\nadditional_redirect_urls = ["https://your-site.example/**"]');
   const site = c['auth.site_url'];
   if (typeof site === 'string' && /^http:\/\//.test(site) && !/^http:\/\/(localhost|127\.0\.0\.1)/.test(site))
-    add('insecure_site_url', 'medium', 'The site address starts with http, not https, so sign-in links travel unprotected.');
+    add('insecure_site_url', 'medium', 'The site address starts with http, not https, so sign-in links travel unprotected.', '[auth]\nsite_url = "https://your-site.example"');
   if (c['auth.jwt_expiry'] > 604800)
-    add('long_token', 'medium', 'A sign-in stays valid for more than a week without being refreshed. A stolen one works that long.');
+    add('long_token', 'medium', 'A sign-in stays valid for more than a week without being refreshed. A stolen one works that long.', '[auth]\njwt_expiry = 3600');
   if (c['auth.email.enable_confirmations'] === false)
-    add('no_email_confirmation', 'medium', 'People can sign up without confirming their email, so anyone can sign up with an address they do not own.');
+    add('no_email_confirmation', 'medium', 'People can sign up without confirming their email, so anyone can sign up with an address they do not own.', '[auth.email]\nenable_confirmations = true');
   if (c['auth.email.otp_expiry'] > 3600)
-    add('long_code_life', 'medium', 'Emailed sign-in codes stay valid for more than an hour. Shorter is safer.');
+    add('long_code_life', 'medium', 'Emailed sign-in codes stay valid for more than an hour. Shorter is safer.', '[auth.email]\notp_expiry = 3600');
   if (c['auth.mfa.totp.verify_enabled'] !== true)
-    add('no_two_step', 'info', 'Two-step sign-in with an authenticator app is not turned on.');
+    add('no_two_step', 'info', 'Two-step sign-in with an authenticator app is not turned on.', '[auth.mfa.totp]\nenroll_enabled = true\nverify_enabled = true');
   if (c['auth.captcha.enabled'] !== true)
-    add('no_captcha', 'info', 'No bot check (CAPTCHA) on sign-up and sign-in.');
+    add('no_captcha', 'info', 'No bot check (CAPTCHA) on sign-up and sign-in.', '[auth.captcha]\nenabled = true\nprovider = "turnstile"\nsecret = "env(CAPTCHA_SECRET)"');
   const extra = (c['api.schemas'] || []).filter((s) => !['public', 'graphql_public', 'storage'].includes(s));
-  if (extra.length) add('extra_schemas', 'info', `The data API also exposes: ${extra.join(', ')}. Tables there need the same care as public ones.`);
+  if (extra.length) add('extra_schemas', 'info', `The data API also exposes: ${extra.join(', ')}. Tables there need the same care as public ones.`, '[api]\nschemas = ["public", "graphql_public"]');
   return found;
 }
 
@@ -180,14 +180,15 @@ const hostFile = /(^|\/)(_headers|netlify\.toml|vercel\.json|firebase\.json|stat
 // Shared by the file check and the live site check. `has(name)` says whether a header is set.
 export function headerFindings(has, policy) {
   const findings = [];
-  const add = (id, level, message) => findings.push({ id, level, text: message });
+  const add = (id, level, message, line) =>
+    findings.push({ id, level, text: message, fix: '# In a _headers file (Netlify, Cloudflare Pages). Other hosts set the same header in their own settings file.\n/*\n  ' + line, fixKind: 'text' });
   if (!policy)
-    add('no_csp', 'medium', 'No content security policy. That is the browser’s main defence if a harmful script ever gets onto a page.');
+    add('no_csp', 'medium', 'No content security policy. That is the browser’s main defence if a harmful script ever gets onto a page.', "Content-Security-Policy: default-src 'self'\n# Start strict like this, then allow only what the site needs. Test before going live: a policy that is too strict breaks pages.");
   if (!has('x-frame-options') && !has('frame-ancestors'))
-    add('no_frame_guard', 'medium', 'Other sites can show this site inside a frame, a trick used to get people to click things they cannot see. Add X-Frame-Options or frame-ancestors.');
-  if (!has('x-content-type-options')) add('no_sniff_guard', 'info', 'X-Content-Type-Options is not set. It stops browsers from guessing a file’s type.');
-  if (!has('referrer-policy')) add('no_referrer_policy', 'info', 'Referrer-Policy is not set, so full page addresses can be passed to other sites.');
-  if (!has('strict-transport-security')) add('no_https_only', 'info', 'Strict-Transport-Security is not set here. Many hosts add it themselves.');
+    add('no_frame_guard', 'medium', 'Other sites can show this site inside a frame, a trick used to get people to click things they cannot see. Add X-Frame-Options or frame-ancestors.', 'X-Frame-Options: DENY');
+  if (!has('x-content-type-options')) add('no_sniff_guard', 'info', 'X-Content-Type-Options is not set. It stops browsers from guessing a file’s type.', 'X-Content-Type-Options: nosniff');
+  if (!has('referrer-policy')) add('no_referrer_policy', 'info', 'Referrer-Policy is not set, so full page addresses can be passed to other sites.', 'Referrer-Policy: strict-origin-when-cross-origin');
+  if (!has('strict-transport-security')) add('no_https_only', 'info', 'Strict-Transport-Security is not set here. Many hosts add it themselves.', 'Strict-Transport-Security: max-age=31536000');
   return findings;
 }
 function checkHeaders(files) {
@@ -229,23 +230,35 @@ export function checkFiles(files) {
         const name = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=/.exec(lines[line - 1] ?? '')?.[1] ?? '';
         let level = finder.level;
         let where;
-        if (isBuilt) where = 'It is inside the built website, which visitors download.';
-        else if (isEnv && browserPrefix.test(name))
+        let fix = '1. Make a new key where this one was issued, and switch the app to it.\n2. Delete the old key there, so the copied one stops working.\n';
+        if (isBuilt) {
+          where = 'It is inside the built website, which visitors download.';
+          fix += '3. Find where the code uses it and move that work to the server, then build the website again.';
+        }
+        else if (isEnv && browserPrefix.test(name)) {
           where = `Its name starts with ${browserPrefix.exec(name)[0]}, which copies it into the website that visitors download.`;
+          fix += `3. Rename it without the ${browserPrefix.exec(name)[0]} prefix and use it only in server code.`;
+        }
         else if (isEnv && ignores(f.path)) {
           level = 'info';
           where = 'It is in a settings file that git is told to ignore, so it stays on this computer. Keep it that way.';
-        } else if (isEnv)
+          fix = '';
+        } else if (isEnv) {
           where = hasIgnoreFile
             ? 'This settings file is not listed in .gitignore, so it can be uploaded with the code.'
             : 'There is no .gitignore file, so this settings file can be uploaded with the code.';
-        else where = 'It is written into the code. Anyone who can see the code can read it. Move it to a secret setting on the server.';
+          fix += '3. Add this line to the .gitignore file so settings files are never uploaded:\n.env*';
+        } else {
+          where = 'It is written into the code. Anyone who can see the code can read it. Move it to a secret setting on the server.';
+          fix += '3. Put the new key in a server setting (an environment variable) and have the code read it from there.';
+        }
         secrets.push({
           id: finder.id,
           level,
           file: f.path,
           line,
           text: `${finder.label} in ${f.path}, line ${line}. ${finder.why} ${where}` + (level === 'high' ? ' Replace this key with a new one, because it may already have been copied.' : ''),
+          ...(fix ? { fix, fixKind: 'text' } : {}),
         });
       }
     }
@@ -260,6 +273,8 @@ export function checkFiles(files) {
         file: f.path,
         line,
         text: `${m[0]} in ${f.path}, line ${line}. The name sounds like a secret, but its prefix copies the value into the website that visitors download. Keep secrets on the server, under a name without that prefix.`,
+        fix: `1. Rename ${m[0]} to ${m[0].replace(browserPrefix, '')} everywhere.\n2. Use it only in server code.\n3. If the old name ever held a real key, replace that key with a new one.`,
+        fixKind: 'text',
       });
     }
   }
@@ -284,6 +299,9 @@ export function checkFiles(files) {
   });
 }
 
+const fixLines = (f) =>
+  f.fix ? ['', '  Fix:', '', '  ```' + (f.fixKind ?? 'text'), ...f.fix.split('\n').map((l) => '  ' + l), '  ```', ''] : [];
+
 export function appMarkdown(r) {
   const label = { high: 'Weak', medium: 'Review', info: 'Note' };
   const lines = [
@@ -294,17 +312,17 @@ export function appMarkdown(r) {
     '## Secret keys',
     '',
   ];
-  if (r.secrets.length) for (const s of r.secrets) lines.push(`- **${label[s.level]}:** ${s.text}`);
+  if (r.secrets.length) for (const s of r.secrets) lines.push(`- **${label[s.level]}:** ${s.text}`, ...fixLines(s));
   else lines.push('No secret keys were found.');
   lines.push('', '## Keys in earlier versions', '');
   if (!r.history.checked)
     lines.push('Not checked. The terminal command reads the project’s saved history when the folder is a git project.');
-  else if (r.history.findings.length) for (const s of r.history.findings) lines.push(`- **${label[s.level]}:** ${s.text}`);
+  else if (r.history.findings.length) for (const s of r.history.findings) lines.push(`- **${label[s.level]}:** ${s.text}`, ...fixLines(s));
   else lines.push(`No other keys were found in ${r.history.commits} earlier ${r.history.commits === 1 ? 'version' : 'versions'}.`);
   lines.push('', '## Sign-in settings', '');
   if (!r.settingsFile) lines.push('No supabase/config.toml file was found, so sign-in settings were not checked.');
   else {
-    if (r.settings.length) for (const s of r.settings) lines.push(`- **${label[s.level]}:** ${s.text}`);
+    if (r.settings.length) for (const s of r.settings) lines.push(`- **${label[s.level]}:** ${s.text}`, ...fixLines(s));
     else lines.push('No problems found in ' + r.settingsFile + '.');
     lines.push('', 'These settings come from ' + r.settingsFile + ', which sets up the local copy of the project. The live project is set in the Supabase dashboard and can differ, so compare the two.');
   }
@@ -312,7 +330,7 @@ export function appMarkdown(r) {
   if (!r.headers.files.length)
     lines.push('No hosting settings file was found (such as _headers, vercel.json or netlify.toml), so headers were not checked. Some hosts add a few by themselves.');
   else {
-    if (r.headers.findings.length) for (const s of r.headers.findings) lines.push(`- **${label[s.level]}:** ${s.text}`);
+    if (r.headers.findings.length) for (const s of r.headers.findings) lines.push(`- **${label[s.level]}:** ${s.text}`, ...fixLines(s));
     else lines.push('The main safety headers are set.');
     lines.push('', 'Read from ' + r.headers.files.join(', ') + '. This is what the files ask the host to send. The live site can differ.');
   }
@@ -322,7 +340,7 @@ export function appMarkdown(r) {
     lines.push(
       `${r.packages.count} add-on ${r.packages.count === 1 ? 'package is' : 'packages are'} listed in ${r.packages.file}. Checking them for known security holes needs an internet lookup. Run the terminal command with --online to do it. That sends only package names and versions to the public OSV database (osv.dev), nothing else.`,
     );
-  else if (r.packages.findings.length) for (const s of r.packages.findings) lines.push(`- **${label[s.level]}:** ${s.text}`);
+  else if (r.packages.findings.length) for (const s of r.packages.findings) lines.push(`- **${label[s.level]}:** ${s.text}`, ...fixLines(s));
   else lines.push(`No known security holes in ${r.packages.count} add-on packages, according to the OSV database.`);
   lines.push(
     '',

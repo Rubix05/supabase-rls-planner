@@ -64,7 +64,7 @@ export async function checkSite(input, fetchFn = fetch) {
 export function siteMarkdown(r) {
   const label = { medium: 'Review', info: 'Note' };
   const lines = ['# Supabase RLS Planner · live site check', '', `${r.grade} · ${r.address} · reply ${r.status}`, ''];
-  if (r.findings.length) for (const f of r.findings) lines.push(`- **${label[f.level]}:** ${f.text}`);
+  if (r.findings.length) for (const f of r.findings) lines.push(`- **${label[f.level]}:** ${f.text}`, ...(f.fix ? ['', '  Fix:', '', '  ```text', ...f.fix.split('\n').map((l) => '  ' + l), '  ```', ''] : []));
   else lines.push('The main safety headers are sent.');
   lines.push(
     '',

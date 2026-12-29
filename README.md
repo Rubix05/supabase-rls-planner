@@ -1,4 +1,4 @@
-# Supabase RLS Planner 4.0
+# Supabase RLS Planner 4.1
 
 **Plan who can view, create, edit, or delete data in your Supabase app. Test row-level security (RLS) policies offline with fictional users.**
 
@@ -108,6 +108,17 @@ More projects now load: the stand-in database knows `uuid_generate_v4()`, `modda
 By default the check gives the `anon` and `authenticated` roles full permission on new tables, the way Supabase has set up the `public` schema, unless your SQL takes it away. Untick **Use Supabase's default table permissions**, or pass `--no-supabase-defaults`, to count only the grants your SQL contains. Newer Supabase projects may not grant these by default, so check which applies to yours.
 
 Limits. Functions that need input are not run. The storage test assumes the first folder in a file's path is the owner's user ID, or that the owner column is used; apps with another layout can still be tested, since the stranger owns nothing either way. Column names are matched by pattern, so expect some false alarms and misses. `create extension` lines are left out so the SQL can load. The local database stands in for Supabase's storage and realtime pieces only far enough for typical migrations to load, and SQL that needs more will stop with an error. The report includes table, rule, function and bucket names, so read it before sharing. The command exits with 0 when nothing is Weak, 1 when something is, and 2 when the SQL could not load. Add `--json` for machine-readable output and `--staff schema.table` to confirm a staff list. See the tests for the [checks](studio/scan.test.mjs) and the [two-account test](studio/accounts.test.mjs).
+
+## Fixes you can paste
+
+New in 4.1. Each finding now carries a fix. In the app, select **Show fix** under a finding and **Copy**. In a saved report, the fix is a block under the finding. Paste it into your AI builder, or into the Supabase SQL editor if you know it is right for your app.
+
+- Where the answer is exact, the fix is the SQL itself: turning row-level security on, adding the missing check to an edit rule, granting a permission a rule needs, limiting edits to safe columns, taking a function away from visitors, pinning a search path, making a view keep the row rules. The [tests](studio/fixes.test.mjs) apply each of these and confirm the finding goes away.
+- Where it depends on what you intend, the fix is a starting point marked "review before using", such as a replacement for an open rule that assumes each row belongs to one person.
+- Where the planner found a problem by trying it, the fix names the rules on that table that cover the action, so you know where to look.
+- For app files, the fix is the settings line, the header line, the update command, or the steps to replace a leaked key.
+
+A fix changes who can reach data. Read it before you run it, and run the check again afterwards.
 
 ## Check app files
 

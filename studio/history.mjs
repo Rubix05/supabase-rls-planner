@@ -34,6 +34,8 @@ export function scanHistory(dir, current) {
           file,
           commit,
           text: `${k.label} was in ${file} in an earlier version (${commit}). ${k.why} Deleting it from the files does not remove it from the history. Replace this key with a new one.`,
+          fix: '1. Make a new key where this one was issued, and switch the app to it.\n2. Delete the old key there. Once it no longer works, its copy in the history is harmless.',
+          fixKind: 'text',
         });
       }
     }

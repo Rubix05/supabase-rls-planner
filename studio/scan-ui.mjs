@@ -1,6 +1,7 @@
 // "Check whole project" dialog in developer mode. Runs in its own worker and database.
 import { mergeSql } from './review.mjs';
 import { scanMarkdown } from './scan.mjs';
+import { fixBlock } from './fix-ui.mjs';
 const $ = (id) => document.getElementById(id);
 const el = (tag, text = '', cls = '') => {
   const n = document.createElement(tag);
@@ -30,7 +31,11 @@ export function setupScan({ source, assets, download }) {
       head.append(el('b', name), el('span', gradeText, 'grade ' + cls));
       box.append(head);
       if (sub) box.append(el('small', sub));
-      for (const f of findings) box.append(el('p', f.text, 'finding ' + f.level));
+      for (const f of findings) {
+        box.append(el('p', f.text, 'finding ' + f.level));
+        const fix = fixBlock(f);
+        if (fix) box.append(fix);
+      }
       out.append(box);
     };
     for (const t of r.tables)

@@ -1,5 +1,6 @@
 // "Check app files" dialog. Reads the chosen folder in the page itself.
 import { checkFiles, appMarkdown, wanted } from './appcheck.mjs';
+import { fixBlock } from './fix-ui.mjs';
 const $ = (id) => document.getElementById(id);
 const el = (tag, text = '', cls = '') => {
   const n = document.createElement(tag);
@@ -24,7 +25,11 @@ export function showApp(r) {
   const group = (title, items, empty) => {
     out.append(el('h3', title, 'scanGroup'));
     if (!items.length) out.append(el('p', empty, 'finding info'));
-    for (const x of items) out.append(el('p', x.text, 'finding ' + x.level));
+    for (const x of items) {
+      out.append(el('p', x.text, 'finding ' + x.level));
+      const fix = fixBlock(x);
+      if (fix) out.append(fix);
+    }
   };
   group('Secret keys', r.secrets, 'No secret keys were found.');
   group(

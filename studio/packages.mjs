@@ -94,6 +94,8 @@ export async function lookupPackages(list, fetchFn = fetch) {
         (update ? ` Update to ${update} or later.` : ' No fixed version is listed yet.') +
         (p.direct ? '' : ' It comes in through another package, so that package may need updating instead.') +
         (p.dev ? ' It is used only while building, not in the live app.' : ''),
+      fix: p.direct && update ? `npm install ${p.name}@${update}` : `npm update ${p.name}\n# If that does not move it past the hole, update the package that brings it in.`,
+      fixKind: 'sh',
     });
   }
   const rank = { high: 0, medium: 1 };
