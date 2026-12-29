@@ -1,4 +1,4 @@
-# Supabase RLS Planner 3.4
+# Supabase RLS Planner 3.5
 
 **Plan who can view, create, edit, or delete data in your Supabase app. Test row-level security (RLS) policies offline with fictional users.**
 
@@ -33,7 +33,7 @@ The owner is the person the item belongs to. Create means creating another item 
 
 ## Check a whole project
 
-New in 3.4. Point the planner at every SQL file in a project and it checks each table for the mistakes behind most real data leaks.
+Point the planner at every SQL file in a project and it checks each table, function, view and storage bucket for the mistakes behind most real data leaks. Tables arrived in 3.4. Functions, views, file storage and the last three table checks arrived in 3.5.
 
 **In the app:** select **Developer mode**, then **Check whole project**. Choose **Open SQL files** and pick every file in your project's `supabase/migrations` folder, or paste the SQL. Select **Check every table**. **Save report** downloads the result as a Markdown file.
 
@@ -43,7 +43,7 @@ New in 3.4. Point the planner at every SQL file in a project and it checks each 
 npm run --silent scan -- path/to/your-project/supabase/migrations
 ```
 
-The project files are only read. Each table gets one of three results.
+The project files are only read. Each item gets one of three results.
 
 | Result | Meaning |
 | --- | --- |
@@ -51,7 +51,7 @@ The project files are only read. Each table gets one of three results.
 | **Review** | Could be fine, could be a mistake. A person needs to decide. |
 | **No problems found** | These checks passed. This does not mean the app is secure. |
 
-What it looks for:
+What it looks for in tables:
 
 - **Row-level security turned off.** Weak when an app role has permission on the table. Review when no role has permission yet.
 - **Rules that are open to everyone.** Each rule is run as a signed-out visitor and as a signed-in stranger, without a row. If the answer is yes regardless of the row, the rule is open. This catches `using (true)` and also rules that only ask "is this person signed in". An open write rule is Weak. An open read rule is Review, because some tables are meant to be public.
@@ -59,9 +59,19 @@ What it looks for:
 - **Rules without the matching permission.** A rule exists, but the role has no table permission (grant) for that action, so the rule can never take effect.
 - **Security on with no rules.** Reported as a note. The app cannot reach the table directly, which is often on purpose.
 
+- **Rules that trust editable profile data.** A rule that reads "user metadata" can be passed by anyone, because people can edit that data themselves. Weak.
+- **Sensitive-looking columns on an open table.** If a table is readable as above and has columns named like `password`, `token` or `api_key`, the report names them. Weak.
+- **Self-promotion.** People can edit their own row and the table has an editable column named like `role`, `is_admin` or `credits`, with no trigger guarding it. Review.
+
+What it looks for elsewhere:
+
+- **Functions that skip row rules.** A function marked `security definer` runs with its owner's powers. If signed-out visitors can run it, that is Review. If it has no fixed search path, that is Review. If only signed-in people can run it, the report lists it in one note, because the function must check who is calling. The code inside a function is not judged.
+- **Views that skip row rules.** A view over a protected table shows every row unless it is created `with (security_invoker = true)`. Weak when an app role can read it. Saved (materialized) views have no row rules at all. Review.
+- **File storage.** One fictional file is placed in the owner's own folder in each bucket. A signed-out visitor and a signed-in stranger then try to view, change and delete it, and to add a file to that folder. Any write that works is Weak. A view that works is Review, because some buckets are meant to be shared. Buckets named only inside a rule are tested too.
+
 By default the check gives the `anon` and `authenticated` roles full permission on new tables, the way Supabase has set up the `public` schema, unless your SQL takes it away. Untick **Use Supabase's default table permissions**, or pass `--no-supabase-defaults`, to count only the grants your SQL contains. Newer Supabase projects may not grant these by default, so check which applies to yours.
 
-Limits. A rule that depends on the row, such as "the owner", is not judged here. Use the 16 checks in developer mode for that. Database functions, views and file storage rules are counted in the report and not checked. `create extension` lines are left out so the SQL can load. The local database stands in for Supabase's storage and realtime pieces only far enough for typical migrations to load, and SQL that needs more will stop with an error. The report includes table and rule names, so read it before sharing. The command exits with 0 when no table is Weak, 1 when one is, and 2 when the SQL could not load. Add `--json` for machine-readable output. See the [tests](studio/scan.test.mjs).
+Limits. A rule that depends on the row, such as "the owner", is not judged here. Use the 16 checks in developer mode for that. Teams and membership are not modelled: the signed-in stranger belongs to nothing. The storage test assumes the first folder in a file's path is the owner's user ID, or that the owner column is used; apps with another layout can still be tested, since the stranger owns nothing either way. Column names are matched by pattern, so expect some false alarms and misses. `create extension` lines are left out so the SQL can load. The local database stands in for Supabase's storage and realtime pieces only far enough for typical migrations to load, and SQL that needs more will stop with an error. The report includes table, rule, function and bucket names, so read it before sharing. The command exits with 0 when nothing is Weak, 1 when something is, and 2 when the SQL could not load. Add `--json` for machine-readable output. See the [tests](studio/scan.test.mjs).
 
 ## Developer mode
 

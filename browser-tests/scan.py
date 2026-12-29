@@ -6,6 +6,9 @@ create table public.notes(id uuid primary key, user_id uuid references auth.user
 create table public.tasks(id uuid primary key, user_id uuid references auth.users(id), body text);
 alter table public.tasks enable row level security;
 create policy own on public.tasks for select to authenticated using (user_id = (select auth.uid()));
+create view public.all_tasks as select * from public.tasks;
+create policy files on storage.objects for delete to authenticated using (bucket_id = 'uploads');
+create function public.purge() returns void language sql security definer as $$ delete from public.tasks $$;
 """
 with sync_playwright() as pw:
  b=pw.chromium.launch()
@@ -29,6 +32,11 @@ with sync_playwright() as pw:
  out=p.inner_text('#scanOut')
  assert 'public.notes' in out and 'Row-level security is off' in out
  assert 'does not mean the app is secure' in out
+ # Functions, views and file storage have their own sections.
+ assert 'elsewhere: 2 weak, 1 to review' in status
+ assert 'public.all_tasks' in out and 'skips the row rules' in out
+ assert 'uploads' in out and 'delete another person' in out
+ assert 'public.purge()' in out and 'search path' in out
  with p.expect_download() as d:p.click('#scanSave')
  report=d.value.path().read_text()
  assert '| public.notes | Weak | Off | 0 |' in report and 'create table' not in report

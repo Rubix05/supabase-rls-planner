@@ -67,40 +67,62 @@ export async function scanProject(db, sql, { supabaseDefaults = true } = {}) {
           and n.nspname not in ('information_schema','auth','storage','extensions')
         order by 2`)
     ).rows;
-    // Does this rule say yes for a stranger, whatever the row holds? The expression is run
-    // without a row: one that needs a column fails, and so depends on the row.
-    const cache = new Map();
-    const open = async (expr, role) => {
-      if (expr === null) return true;
-      const key = role + '\n' + expr;
-      if (cache.has(key)) return cache.get(key);
-      const claims =
-        role === 'anon'
-          ? { role }
-          : {
-              role,
-              sub: users.member,
-              email: 'member@example.invalid',
-              aud: 'authenticated',
-              app_metadata: { role: 'member' },
-            };
-      let result = false;
+    const claimsFor = (role) =>
+      role === 'anon'
+        ? { role }
+        : {
+            role,
+            sub: users.member,
+            email: 'member@example.invalid',
+            aud: 'authenticated',
+            app_metadata: { role: 'member' },
+          };
+    // Run something as a signed-out visitor or as a signed-in stranger, then undo it.
+    const actAs = async (role, before, work) => {
+      const claims = claimsFor(role);
       await db.exec('begin');
       try {
+        if (before) await before();
         await db.exec('set local role ' + role);
         await db.query(
           "select set_config('request.jwt.claims',$1,true), set_config('request.jwt.claim.sub',$2,true)",
           [JSON.stringify(claims), claims.sub || ''],
         );
-        result = (await db.query(`select (${expr})::boolean as yes`)).rows[0]?.yes === true;
-      } catch {
-        result = false;
+        return await work();
       } finally {
         await db.exec('rollback');
+      }
+    };
+    // Does this rule say yes for a stranger, whatever the row holds? The expression is run
+    // without a row: one that needs a column fails, and so depends on the row ('row').
+    const cache = new Map();
+    const probe = async (expr, role) => {
+      if (expr === null) return 'yes';
+      const key = role + '\n' + expr;
+      if (cache.has(key)) return cache.get(key);
+      let result;
+      try {
+        result = await actAs(role, null, async () =>
+          (await db.query(`select (${expr})::boolean as yes`)).rows[0]?.yes === true ? 'yes' : 'no',
+        );
+      } catch {
+        result = 'row';
       }
       cache.set(key, result);
       return result;
     };
+    const open = async (expr, role) => (await probe(expr, role)) === 'yes';
+    const grade = (findings) =>
+      findings.some((f) => f.level === 'high')
+        ? 'Weak'
+        : findings.some((f) => f.level === 'medium')
+          ? 'Review'
+          : 'No problems found';
+    const profileData = /user_metadata|raw_user_meta_data/i;
+    const sensitive =
+      /(^|_)(password|passwd|secret|token|api_?key|ssn|social_security|credit_?card|card_?number|cvv|private_?key)(_|$)/i;
+    const privileged =
+      /^(role|roles|is_admin|admin|is_staff|is_superuser|plan|tier|credits|balance|permissions|verified|is_verified)$/i;
     const tables = [];
     for (const t of found) {
       const grants = {};
@@ -195,11 +217,52 @@ export async function scanProject(db, sql, { supabaseDefaults = true } = {}) {
             text: `Rule "${p.name}" covers ${list(m.cmds.map((c) => verbs[c]))} for the ${m.role} role, but that role has no table permission (grant) for it. The rule cannot take effect, and the action will look blocked for that reason.`,
           });
       }
-      const grade = findings.some((f) => f.level === 'high')
-        ? 'Weak'
-        : findings.some((f) => f.level === 'medium')
-          ? 'Review'
-          : 'No problems found';
+      const columns = (
+        await db.query(
+          `select attname::text as name, has_column_privilege('authenticated', $1::oid, attname, 'UPDATE') as editable
+           from pg_attribute where attrelid = $1::oid and attnum > 0 and not attisdropped order by attnum`,
+          [t.oid],
+        )
+      ).rows;
+      for (const p of t.rls ? policies : [])
+        if (profileData.test((p.using || '') + ' ' + (p.check || '')))
+          findings.push({
+            id: 'trusts_profile',
+            level: 'high',
+            text: `Rule "${p.name}" trusts profile data that people can edit themselves (user metadata). Anyone could set it and pass the rule. Use app metadata or a table only staff can change.`,
+          });
+      const readable = findings.some(
+        (f) => (f.id === 'rls_off' && f.level === 'high') || (f.id === 'open_rule' && / view/.test(f.text)),
+      );
+      const secrets = columns.filter((c) => sensitive.test(c.name)).map((c) => c.name);
+      if (readable && secrets.length && roles.some((r) => grants[r].includes('SELECT')))
+        findings.push({
+          id: 'sensitive_open',
+          level: 'high',
+          text: `This table is readable as described above and has columns that look sensitive: ${list(secrets)}.`,
+        });
+      const guarded = (
+        await db.query(
+          `select exists(select 1 from pg_trigger where tgrelid = $1::oid and not tgisinternal and (tgtype & 16) > 0) as yes`,
+          [t.oid],
+        )
+      ).rows[0].yes;
+      const powers = columns.filter((c) => privileged.test(c.name) && c.editable).map((c) => c.name);
+      if (t.rls && powers.length && !guarded) {
+        let own = false;
+        for (const p of policies.filter((x) => x.permissive && (x.cmd === 'w' || x.cmd === '*')))
+          if (
+            (p.roles.includes('public') || p.roles.includes('authenticated')) &&
+            (await probe(p.using, 'authenticated')) === 'row'
+          )
+            own = true;
+        if (own)
+          findings.push({
+            id: 'self_promotion',
+            level: 'medium',
+            text: `People who can edit their own row here can also change ${list(powers.map((c) => '"' + c + '"'))}. Check they cannot give themselves more access. Limit edit permission to safe columns, or guard the column with a trigger.`,
+          });
+      }
       tables.push({
         name: t.name,
         rls: t.rls,
@@ -210,21 +273,173 @@ export async function scanProject(db, sql, { supabaseDefaults = true } = {}) {
           roles: p.roles,
         })),
         findings,
-        grade,
+        grade: grade(findings),
       });
     }
-    stage = 'Count what was not checked';
-    const other = (
+    const mine = `n.nspname not like 'pg\\_%' and n.nspname not in ('information_schema','auth','storage','extensions')`;
+    stage = 'Check the functions';
+    const procs = (
       await db.query(`
-        select (select count(*) from pg_policy p join pg_class c on c.oid = p.polrelid
-                join pg_namespace n on n.oid = c.relnamespace where n.nspname = 'storage')::int as storage,
-               (select count(*) from pg_proc f join pg_namespace n on n.oid = f.pronamespace
-                where n.nspname not like 'pg\\_%' and n.nspname not in ('information_schema','auth','storage','extensions'))::int as functions,
-               (select count(*) from pg_class c join pg_namespace n on n.oid = c.relnamespace
-                where c.relkind in ('v','m') and n.nspname not like 'pg\\_%'
-                  and n.nspname not in ('information_schema','auth','storage','extensions'))::int as views`)
-    ).rows[0];
-    const count = (grade) => tables.filter((t) => t.grade === grade).length;
+        select n.nspname || '.' || p.proname || '(' || pg_get_function_identity_arguments(p.oid) || ')' as name,
+               p.prosecdef as definer, p.prorettype = 'trigger'::regtype as trig,
+               exists(select 1 from unnest(coalesce(p.proconfig, '{}')) c where c like 'search_path=%') as pinned,
+               has_function_privilege('anon', p.oid, 'EXECUTE') as anon,
+               has_function_privilege('authenticated', p.oid, 'EXECUTE') as signed
+        from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+        where p.prokind = 'f' and ${mine} order by 1`)
+    ).rows;
+    const functions = [];
+    for (const f of procs.filter((x) => x.definer)) {
+      const findings = [];
+      if (!f.trig && f.anon)
+        findings.push({
+          id: 'definer_anon',
+          level: 'medium',
+          text: 'Signed-out visitors can run this function. It runs with its owner’s powers and skips row rules, so its own checks are the only protection. Take the permission away unless visitors need it.',
+        });
+      else if (!f.trig && f.signed)
+        findings.push({
+          id: 'definer_signed_in',
+          level: 'info',
+          text: 'Any signed-in person can run this function. It runs with its owner’s powers and skips row rules, so it must check who is calling.',
+        });
+      if (!f.pinned)
+        findings.push({
+          id: 'search_path',
+          level: 'medium',
+          text: 'Runs with its owner’s powers but has no fixed search path, which can let someone trick it into running other code. Add: set search_path = \'\'',
+        });
+      if (findings.length) functions.push({ name: f.name, findings, grade: grade(findings) });
+    }
+    stage = 'Check the views';
+    const rels = (
+      await db.query(`
+        select c.oid::int as oid, n.nspname || '.' || c.relname as name, c.relkind::text as kind,
+               coalesce(c.reloptions::text, '') ~* 'security_invoker=(true|on|1|yes)' as invoker,
+               has_table_privilege('anon', c.oid, 'SELECT') as anon,
+               has_table_privilege('authenticated', c.oid, 'SELECT') as signed,
+               exists(select 1 from pg_rewrite r join pg_depend d on d.objid = r.oid and d.classid = 'pg_rewrite'::regclass
+                      join pg_class b on b.oid = d.refobjid and d.refclassid = 'pg_class'::regclass
+                      where r.ev_class = c.oid and b.oid <> c.oid and b.relkind in ('r','p') and b.relrowsecurity) as protected
+        from pg_class c join pg_namespace n on n.oid = c.relnamespace
+        where c.relkind in ('v','m') and ${mine} order by 2`)
+    ).rows;
+    const views = [];
+    for (const v of rels) {
+      const who = [v.anon && 'anon', v.signed && 'authenticated'].filter(Boolean);
+      const findings = [];
+      const lead = people(who)[0].toUpperCase() + people(who).slice(1);
+      if (who.length && v.kind === 'v' && !v.invoker && v.protected)
+        findings.push({
+          id: 'view_skips_rules',
+          level: 'high',
+          text: `${lead} can read this view, and it skips the row rules of the protected table underneath. Add: with (security_invoker = true)`,
+        });
+      else if (who.length && v.kind === 'm')
+        findings.push({
+          id: 'materialized_view',
+          level: 'medium',
+          text: `${lead} can read this saved view. Saved (materialized) views have no row rules, so they see every row in it.`,
+        });
+      if (findings.length) views.push({ name: v.name, findings, grade: grade(findings) });
+    }
+    stage = 'Check file storage';
+    const filePolicies = (
+      await db.query(
+        `select polname as name, pg_get_expr(polqual, polrelid) as "using", pg_get_expr(polwithcheck, polrelid) as "check"
+         from pg_policy where polrelid = 'storage.objects'::regclass order by 1`,
+      )
+    ).rows;
+    const named = filePolicies.flatMap((p) =>
+      [...((p.using || '') + ' ' + (p.check || '')).matchAll(/bucket_id\s*=\s*'([^']+)'/g)].map((m) => m[1]),
+    );
+    for (const id of unique(named))
+      await db.query(
+        'insert into storage.buckets (id, name) values ($1, $1) on conflict (id) do nothing',
+        [id],
+      );
+    const buckets = (await db.query('select id, public from storage.buckets order by id')).rows;
+    const fileId = '10000000-0000-4000-8000-000000000020';
+    const storage = [];
+    for (const b of buckets) {
+      // One fictional file in the owner's own folder. A stranger then tries to reach it.
+      const seed = () =>
+        db.query(
+          'insert into storage.objects (id, bucket_id, name, owner, owner_id) values ($1,$2,$3,($4::text)::uuid,$4::text)',
+          [fileId, b.id, users.owner + '/private.txt', users.owner],
+        );
+      const can = async (role, sql, args) => {
+        try {
+          return await actAs(role, seed, async () => {
+            const r = await db.query(sql, args);
+            return (r.rows.length || r.affectedRows || 0) > 0;
+          });
+        } catch {
+          return false;
+        }
+      };
+      const tries = {
+        view: [['select 1 from storage.objects where id = $1', [fileId]]],
+        'change another person’s files': [
+          [`update storage.objects set metadata = '{}' where id = $1`, [fileId]],
+          [`update storage.objects set metadata = '{}'`, []],
+        ],
+        'delete another person’s files': [
+          ['delete from storage.objects where id = $1', [fileId]],
+          ['delete from storage.objects', []],
+        ],
+        'add files to another person’s folder': (role) => [
+          [
+            'insert into storage.objects (bucket_id, name, owner, owner_id) values ($1,$2,($3::text)::uuid,$3::text)',
+            [b.id, users.owner + '/planted.txt', role === 'anon' ? null : users.member],
+          ],
+        ],
+      };
+      const done = {};
+      for (const [act, attempts] of Object.entries(tries))
+        for (const role of roles)
+          for (const [sql, args] of typeof attempts === 'function' ? attempts(role) : attempts)
+            if (await can(role, sql, args)) {
+              (done[act] ??= new Set()).add(role);
+              break;
+            }
+      const findings = [];
+      const writes = Object.keys(done).filter((a) => a !== 'view');
+      if (writes.length)
+        findings.push({
+          id: 'storage_open_write',
+          level: 'high',
+          text: `${people(unique(writes.flatMap((a) => [...done[a]])))[0].toUpperCase() + people(unique(writes.flatMap((a) => [...done[a]]))).slice(1)} can ${list(writes)} in this bucket.`,
+        });
+      if (done.view)
+        findings.push({
+          id: 'storage_open_read',
+          level: 'medium',
+          text: `${people([...done.view])[0].toUpperCase() + people([...done.view]).slice(1)} can view another person’s files in this bucket. Fine only if the files are meant to be shared.`,
+        });
+      if (b.public)
+        findings.push({
+          id: 'public_bucket',
+          level: 'info',
+          text: 'Public bucket. Anyone with a file’s link can open it, whatever the rules say.',
+        });
+      storage.push({ name: b.id, findings, grade: grade(findings) });
+    }
+    for (const p of filePolicies)
+      if (profileData.test((p.using || '') + ' ' + (p.check || '')))
+        storage.push({
+          name: 'rule "' + p.name + '"',
+          findings: [
+            {
+              id: 'trusts_profile',
+              level: 'high',
+              text: 'This storage rule trusts profile data that people can edit themselves (user metadata).',
+            },
+          ],
+          grade: 'Weak',
+        });
+    const count = (g) => tables.filter((t) => t.grade === g).length;
+    const others = [...functions, ...views, ...storage];
     return {
       supabaseDefaults,
       summary: {
@@ -232,15 +447,21 @@ export async function scanProject(db, sql, { supabaseDefaults = true } = {}) {
         weak: count('Weak'),
         review: count('Review'),
         clear: count('No problems found'),
+        otherWeak: others.filter((x) => x.grade === 'Weak').length,
+        otherReview: others.filter((x) => x.grade === 'Review').length,
       },
-      ok: count('Weak') === 0,
+      ok: count('Weak') === 0 && !others.some((x) => x.grade === 'Weak'),
       tables,
-      notChecked: {
-        storageRules: other.storage,
-        functions: other.functions,
-        views: other.views,
-        extensions,
+      functions,
+      views,
+      storage,
+      checked: {
+        functions: procs.length,
+        views: rels.length,
+        storageRules: filePolicies.length,
+        buckets: buckets.length,
       },
+      notChecked: { extensions },
     };
   } catch (e) {
     throw Error(stage + ' — ' + e.message);
@@ -254,6 +475,8 @@ export function scanMarkdown(r) {
     '# Supabase RLS Planner · project check',
     '',
     `${plural(s.tables, 'table')} · ${s.weak} weak · ${s.review} to review · ${s.clear} with no problems found`,
+    '',
+    `Functions, views and file storage · ${s.otherWeak} weak · ${s.otherReview} to review`,
     '',
     r.supabaseDefaults
       ? 'Checked the way Supabase has set up new tables by default: the app roles start with full table permission unless your SQL takes it away.'
@@ -274,18 +497,39 @@ export function scanMarkdown(r) {
       lines.push('- **' + label[f.level] + ':** ' + f.text.replaceAll('|', '/'));
     lines.push('');
   }
-  const n = r.notChecked;
-  const skipped = [
-    n.functions && plural(n.functions, 'database function'),
-    n.storageRules && plural(n.storageRules, 'file storage rule'),
-    n.views && plural(n.views, 'view'),
-    n.extensions && plural(n.extensions, 'extension') + ' (left out so the SQL could load)',
-  ].filter(Boolean);
+  const section = (title, items) => {
+    if (!items.length) return;
+    lines.push('## ' + title, '');
+    for (const x of items) {
+      if (!x.findings.length) lines.push('- **' + x.name + '** · ' + x.grade);
+      for (const f of [...x.findings].sort((a, b) => order[a.level] - order[b.level]))
+        lines.push('- **' + x.name + '** · ' + label[f.level] + ': ' + f.text.replaceAll('|', '/'));
+    }
+    lines.push('');
+  };
+  const quiet = (f) => f.findings.length === 1 && f.findings[0].id === 'definer_signed_in';
+  section('Functions', r.functions.filter((f) => !quiet(f)));
+  const callable = r.functions.filter(quiet);
+  if (callable.length)
+    lines.push(
+      (r.functions.length === callable.length ? '## Functions\n\n' : '') +
+        `**Note:** ${plural(callable.length, 'function')} can be run by any signed-in person and ${callable.length === 1 ? 'skips' : 'skip'} row rules, so each must check who is calling: ${callable.map((f) => f.name.replace(/\(.*/, '')).join(', ')}.`,
+      '',
+    );
+  section('Views', r.views);
+  section('File storage', r.storage);
+  const c = r.checked;
   lines.push(
-    '## Not checked',
+    '## What was checked',
     '',
-    (skipped.length ? 'Found but not checked: ' + skipped.join(', ') + '. ' : '') +
-      'This check covers table settings, permissions and rules that are open to everyone. It does not try each rule as different people, and it does not look at sign-in settings, keys or app code.',
+    `${plural(s.tables, 'table')}, ${plural(c.functions, 'function')}, ${plural(c.views, 'view')}, ${plural(c.buckets, 'storage bucket')} and ${plural(c.storageRules, 'storage rule')}.` +
+      (r.notChecked.extensions
+        ? ' ' + plural(r.notChecked.extensions, 'extension') + ' left out so the SQL could load.'
+        : ''),
+    '',
+    'Tables: settings, permissions, rules open to everyone, rules that trust editable profile data, sensitive-looking columns and self-promotion. Functions: who can run the ones that skip row rules, and their search path. The code inside a function is not judged. Views: whether they skip row rules. File storage: a signed-out visitor and a signed-in stranger try to reach one fictional file in each bucket.',
+    '',
+    'Not covered: rules that depend on the row (use the 16 checks), teams and membership, sign-in settings, keys and app code.',
     '',
     'Local PostgreSQL simulation. "No problems found" means these checks passed. It does not mean the app is secure.',
     '',

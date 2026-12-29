@@ -23,31 +23,55 @@ export function setupScan({ source, assets, download }) {
     const s = r.summary;
     const out = $('scanOut');
     out.replaceChildren();
-    for (const t of r.tables) {
+    const card = (name, gradeText, sub, findings) => {
       const box = el('div', '', 'scanTable');
       const head = el('div', '', 'scanHead');
-      const cls = t.grade === 'Weak' ? 'weak' : t.grade === 'Review' ? 'review' : 'clear';
-      head.append(el('b', t.name), el('span', t.grade, 'grade ' + cls));
+      const cls = gradeText === 'Weak' ? 'weak' : gradeText === 'Review' ? 'review' : 'clear';
+      head.append(el('b', name), el('span', gradeText, 'grade ' + cls));
       box.append(head);
-      box.append(
+      if (sub) box.append(el('small', sub));
+      for (const f of findings) box.append(el('p', f.text, 'finding ' + f.level));
+      out.append(box);
+    };
+    for (const t of r.tables)
+      card(
+        t.name,
+        t.grade,
+        'Row-level security ' + (t.rls ? 'on' : 'off') + ' · ' + t.rules.length + (t.rules.length === 1 ? ' rule' : ' rules'),
+        t.findings,
+      );
+    const quiet = (f) => f.findings.length === 1 && f.findings[0].id === 'definer_signed_in';
+    const group = (title, items) => {
+      if (!items.length) return;
+      out.append(el('h3', title, 'scanGroup'));
+      for (const x of items) card(x.name, x.grade, '', x.findings);
+    };
+    const loud = r.functions.filter((f) => !quiet(f));
+    const callable = r.functions.filter(quiet);
+    group('Functions', loud);
+    if (callable.length) {
+      if (!loud.length) out.append(el('h3', 'Functions', 'scanGroup'));
+      out.append(
         el(
-          'small',
-          'Row-level security ' + (t.rls ? 'on' : 'off') + ' · ' + t.rules.length + (t.rules.length === 1 ? ' rule' : ' rules'),
+          'p',
+          `${callable.length} ${callable.length === 1 ? 'function' : 'functions'} can be run by any signed-in person and skip row rules, so each must check who is calling: ${callable.map((f) => f.name.replace(/\(.*/, '')).join(', ')}.`,
+          'finding info',
         ),
       );
-      for (const f of t.findings) box.append(el('p', f.text, 'finding ' + f.level));
-      out.append(box);
     }
-    const n = r.notChecked;
+    group('Views', r.views);
+    group('File storage', r.storage);
+    const c = r.checked;
     out.append(
       el(
         'p',
-        `Not checked: ${n.functions} database functions, ${n.storageRules} file storage rules, ${n.views} views. “No problems found” means these checks passed. It does not mean the app is secure.`,
+        `Checked ${s.tables} tables, ${c.functions} functions, ${c.views} views and ${c.buckets} storage buckets. Not covered: rules that depend on the row, teams, sign-in settings, keys and app code. “No problems found” means these checks passed. It does not mean the app is secure.`,
         'hint',
       ),
     );
     say(
-      `${s.tables} ${s.tables === 1 ? 'table' : 'tables'} · ${s.weak} weak · ${s.review} to review · ${s.clear} with no problems found`,
+      `${s.tables} ${s.tables === 1 ? 'table' : 'tables'} · ${s.weak} weak · ${s.review} to review · ${s.clear} with no problems found` +
+        (s.otherWeak || s.otherReview ? ` · elsewhere: ${s.otherWeak} weak, ${s.otherReview} to review` : ''),
     );
     $('scanSave').hidden = false;
   }

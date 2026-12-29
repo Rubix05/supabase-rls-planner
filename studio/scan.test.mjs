@@ -133,7 +133,7 @@ test('Supabase-only SQL loads: storage, realtime and extensions', async () => {
        alter publication supabase_realtime add table public.notes;`,
   );
   assert.equal(r.tables.length, 1);
-  assert.equal(r.notChecked.storageRules, 1);
+  assert.equal(r.checked.storageRules, 1);
   assert.equal(r.notChecked.extensions, 1);
 });
 test('The report is plain text without SQL', async () => {
@@ -185,4 +185,131 @@ test('A block caused by a missing permission says so', async () => {
   } finally {
     await db.close();
   }
+});
+
+// Level 2: functions, views, file storage, and rules that trust the wrong things.
+const secured = (name) => make(name) + `alter table public.${name} enable row level security;`;
+const fn = (r, start) => r.functions.find((f) => f.name.startsWith('public.' + start));
+const fids = (r, start) => fn(r, start).findings.map((f) => f.id);
+const definer = (name, extra = `set search_path = ''`) =>
+  `create function public.${name}() returns int language sql security definer ${extra} as $$ select 1 $$;`;
+
+test('A powerful function that visitors can run asks for review', async () => {
+  const r = await scan(secured('notes') + definer('wipe'));
+  assert.deepEqual(fids(r, 'wipe'), ['definer_anon']);
+  assert.equal(fn(r, 'wipe').grade, 'Review');
+});
+test('A powerful function limited to signed-in people is only a note', async () => {
+  const r = await scan(
+    secured('notes') +
+      definer('wipe') +
+      `revoke all on function public.wipe() from public, anon;
+       grant execute on function public.wipe() to authenticated;`,
+  );
+  assert.deepEqual(fids(r, 'wipe'), ['definer_signed_in']);
+  assert.equal(fn(r, 'wipe').grade, 'No problems found');
+});
+test('A powerful function without a fixed search path asks for review', async () => {
+  const r = await scan(
+    secured('notes') + definer('wipe', '') + `revoke all on function public.wipe() from public, anon, authenticated;`,
+  );
+  assert.deepEqual(fids(r, 'wipe'), ['search_path']);
+});
+test('An ordinary function is not listed', async () => {
+  const r = await scan(secured('notes') + `create function public.plain() returns int language sql as $$ select 1 $$;`);
+  assert.equal(r.functions.length, 0);
+  assert.equal(r.checked.functions, 1);
+});
+test('A view that skips the rules of a protected table is weak', async () => {
+  const r = await scan(secured('notes') + `create view public.all_notes as select * from public.notes;`);
+  const v = r.views.find((x) => x.name === 'public.all_notes');
+  assert.deepEqual(v.findings.map((f) => f.id), ['view_skips_rules']);
+  assert.equal(v.grade, 'Weak');
+  assert.equal(r.ok, false);
+});
+test('A view that keeps the rules is fine', async () => {
+  const r = await scan(
+    secured('notes') + `create view public.all_notes with (security_invoker = true) as select * from public.notes;`,
+  );
+  assert.equal(r.views.length, 0);
+  assert.equal(r.checked.views, 1);
+});
+const bucket = `insert into storage.buckets (id, name, public) values ('files', 'files', false);`;
+const store = (r) => r.storage.find((b) => b.name === 'files');
+test('A storage rule that only checks the bucket lets strangers at other people’s files', async () => {
+  const r = await scan(
+    secured('notes') +
+      bucket +
+      `create policy r on storage.objects for select to authenticated using (bucket_id = 'files');
+       create policy d on storage.objects for delete to authenticated using (bucket_id = 'files');`,
+  );
+  assert.deepEqual(store(r).findings.map((f) => f.id), ['storage_open_write', 'storage_open_read']);
+  assert.match(store(r).findings[0].text, /delete/);
+  assert.equal(store(r).grade, 'Weak');
+});
+test('Storage rules that check the owner’s folder are fine', async () => {
+  const mine = `(bucket_id = 'files' and (storage.foldername(name))[1] = (select auth.uid())::text)`;
+  const r = await scan(
+    secured('notes') +
+      bucket +
+      `create policy r on storage.objects for select to authenticated using ${mine};
+       create policy i on storage.objects for insert to authenticated with check ${mine};
+       create policy d on storage.objects for delete to authenticated using ${mine};`,
+  );
+  assert.deepEqual(store(r).findings, []);
+});
+test('A bucket named only in a rule is still tested', async () => {
+  const r = await scan(
+    secured('notes') + `create policy i on storage.objects for insert to anon with check (bucket_id = 'files');`,
+  );
+  assert.deepEqual(store(r).findings.map((f) => f.id), ['storage_open_write']);
+  assert.match(store(r).findings[0].text, /signed-out/i);
+});
+test('A rule that trusts editable profile data is weak', async () => {
+  const r = await scan(
+    secured('notes') +
+      `create policy a on public.notes for select to authenticated
+         using ((auth.jwt() -> 'user_metadata' ->> 'role') = 'admin');`,
+  );
+  assert.deepEqual(ids(r, 'notes'), ['trusts_profile']);
+  assert.equal(table(r, 'notes').grade, 'Weak');
+});
+test('An open table with sensitive-looking columns is called out', async () => {
+  const r = await scan(`create table public.accounts(id uuid primary key, api_key text, name text);`);
+  assert.deepEqual(ids(r, 'accounts'), ['rls_off', 'sensitive_open']);
+  assert.match(table(r, 'accounts').findings[1].text, /api_key/);
+});
+test('A protected table with sensitive-looking columns is not called out', async () => {
+  const r = await scan(
+    `create table public.accounts(id uuid primary key, user_id uuid, api_key text);
+     alter table public.accounts enable row level security;
+     create policy r on public.accounts for select to authenticated using ${own};`,
+  );
+  assert.deepEqual(ids(r, 'accounts'), []);
+});
+const profiles = `create table public.profiles(id uuid primary key, user_id uuid, role text, bio text);
+  alter table public.profiles enable row level security;
+  create policy u on public.profiles for update to authenticated using ${own} with check ${own};`;
+test('People who can edit their own row and its role column are flagged', async () => {
+  const r = await scan(profiles);
+  assert.deepEqual(ids(r, 'profiles'), ['self_promotion']);
+  assert.match(table(r, 'profiles').findings[0].text, /role/);
+  assert.equal(table(r, 'profiles').grade, 'Review');
+});
+test('Limiting edit permission to safe columns clears the flag', async () => {
+  const r = await scan(
+    profiles +
+      `revoke all on public.profiles from anon, authenticated;
+       grant select, update (bio) on public.profiles to authenticated;`,
+  );
+  assert.deepEqual(ids(r, 'profiles'), []);
+});
+test('The report lists functions, views and storage', async () => {
+  const text = scanMarkdown(
+    await scan(secured('notes') + definer('wipe') + bucket + `create view public.all_notes as select * from public.notes;`),
+  );
+  assert.match(text, /## Functions/);
+  assert.match(text, /## Views/);
+  assert.match(text, /## File storage/);
+  assert.match(text, /public\.wipe\(\)/);
 });
