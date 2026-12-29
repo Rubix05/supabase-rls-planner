@@ -4,6 +4,7 @@ import { readFile, stat, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { mergeSql } from './review.mjs';
 import { scanProject, scanMarkdown } from './scan.mjs';
+import { compareScans, changesMarkdown } from './changes.mjs';
 
 try {
   const args = process.argv.slice(2);
@@ -15,31 +16,34 @@ try {
   const json = flag('--json'),
     plain = flag('--no-supabase-defaults'),
     fromExport = flag('--export');
-  const at = args.indexOf('--staff');
-  const staff = at >= 0 ? (args.splice(at, 2)[1] ?? '').split(',').filter(Boolean) : [];
+  const value = (name) => {
+    const i = args.indexOf(name);
+    return i >= 0 ? args.splice(i, 2)[1] : null;
+  };
+  const staff = (value('--staff') ?? '').split(',').filter(Boolean);
+  const earlier = value('--before');
   if (args.length !== 1 || args[0].startsWith('--'))
     throw Error(
-      'Usage: npm run scan -- <folder of .sql files or one .sql file> [--staff public.staff] [--export] [--json] [--no-supabase-defaults]',
+      'Usage: npm run scan -- <folder of .sql files or one .sql file> [--before <earlier version>] [--staff public.staff] [--export] [--json] [--no-supabase-defaults]',
     );
-  const path = args[0];
-  let sql;
-  if ((await stat(path)).isDirectory()) {
+  async function load(path) {
+    if (!(await stat(path)).isDirectory()) return readFile(path, 'utf8');
     const names = (await readdir(path)).filter((n) => n.endsWith('.sql'));
-    if (!names.length) throw Error('No .sql files found in that folder.');
-    sql = mergeSql(
-      await Promise.all(
-        names.map(async (name) => ({ name, text: await readFile(join(path, name), 'utf8') })),
-      ),
-    );
-  } else sql = await readFile(path, 'utf8');
-  const db = new PGlite();
-  let report;
-  try {
-    report = await scanProject(db, sql, { supabaseDefaults: plain ? false : undefined, staff, fromExport });
-  } finally {
-    await db.close();
+    if (!names.length) throw Error('No .sql files found in ' + path);
+    return mergeSql(await Promise.all(names.map(async (name) => ({ name, text: await readFile(join(path, name), 'utf8') }))));
   }
-  process.stdout.write(json ? JSON.stringify(report, null, 2) + '\n' : scanMarkdown(report));
+  async function run(path) {
+    const db = new PGlite();
+    try {
+      return await scanProject(db, await load(path), { supabaseDefaults: plain ? false : undefined, staff, fromExport });
+    } finally {
+      await db.close();
+    }
+  }
+  const report = await run(args[0]);
+  const changes = earlier ? compareScans(await run(earlier), report) : null;
+  if (json) process.stdout.write(JSON.stringify(changes ? { changes, report } : report, null, 2) + '\n');
+  else process.stdout.write((changes ? changesMarkdown(changes) + '\n---\n\n' : '') + scanMarkdown(report));
   if (!report.ok) process.exitCode = 1;
 } catch (e) {
   console.error(e.message);

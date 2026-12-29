@@ -89,12 +89,13 @@
 <p><b>Save project</b> keeps the matrix, SQL, fictional values and last completed check outcomes in one JSON file. Open project loads it without running it. Review any SQL before you run it. A saved comparison is for reference only. Changing the target table or its sample fields starts a new comparison. Closing the tab or switching examples discards unsaved edits.</p>
 <p>A match covers only these examples. Real sign-in, file downloads, token validation, and applications with different membership rules need their own tests.</p></dialog>
 <dialog id="tests"><form method="dialog"><button class="close" aria-label="Close">×</button></form><h2>Generated checks</h2><p>Each query uses fictional values. Each write is rolled back.</p><div class="controls"><button id="load">Open plan</button><button id="save">Save plan only</button></div><div id="queries"></div></dialog>
-<dialog id="license"><form method="dialog"><button class="close" aria-label="Close">×</button></form><h2>Supabase RLS Planner 4.2</h2><p>Independent educational software. Runs PostgreSQL locally through PGlite. No affiliation with Supabase.</p><pre><!--LICENSE--></pre></dialog>
+<dialog id="license"><form method="dialog"><button class="close" aria-label="Close">×</button></form><h2>Supabase RLS Planner 4.3</h2><p>Independent educational software. Runs PostgreSQL locally through PGlite. No affiliation with Supabase.</p><pre><!--LICENSE--></pre></dialog>
 <dialog id="scanDialog" aria-labelledby="scanTitle"><form method="dialog"><button class="close" aria-label="Close">×</button></form>
 <h2 id="scanTitle">Check a whole project</h2><p>Open every .sql file from your project’s <b>supabase/migrations</b> folder. Tables, functions, views and file storage are checked in a new in-memory database for the most common mistakes. Two made-up accounts also try to reach each other’s rows. Nothing is uploaded.</p>
 <div class="controls"><button id="scanImport">Open SQL files</button><label class="check"><input type="checkbox" id="scanDefaults" checked> Use Supabase’s default table permissions</label></div>
 <label for="scanStaff" class="scanLabel">Staff list tables, if you know them (optional)</label><input id="scanStaff" spellcheck="false" placeholder="public.staff">
 <textarea id="scanSql" aria-label="Project SQL" rows="8" spellcheck="false" placeholder="Or paste the project SQL here"></textarea>
+<div class="controls"><button id="scanBefore">Compare with an earlier version</button><span id="scanBeforeInfo" class="hint"></span></div>
 <div class="controls"><button class="primary" id="scanRun">Check every table</button><button id="scanSave" hidden>Save report</button></div>
 <p id="scanStatus" role="status"></p><div id="scanOut"></div></dialog>
 <dialog id="allDialog" aria-labelledby="allTitle"><form method="dialog"><button class="close" aria-label="Close">×</button></form>
@@ -108,6 +109,7 @@
 <div class="controls"><button class="primary" id="appPick">Choose project folder</button><button id="appSave" hidden>Save report</button></div>
 <p id="appStatus" role="status"></p><div id="appOut"></div></dialog>
 <input type="file" id="appFolder" webkitdirectory multiple hidden>
+<input type="file" id="scanBeforeFile" multiple accept=".sql,.txt" hidden>
 <input type="file" id="scanFile" multiple accept=".sql,.txt" hidden>
 <input type="file" id="projectFile" accept=".json" hidden><input type="file" id="planFile" accept=".json" hidden><input type="file" id="sqlFile" multiple accept=".sql,.txt" hidden>
 <script>/*DATA*/</script><script type="module">/*CODE*/</script></body></html>

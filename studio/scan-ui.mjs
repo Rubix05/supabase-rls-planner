@@ -1,6 +1,7 @@
 // "Check whole project" dialog in developer mode. Runs in its own worker and database.
 import { mergeSql } from './review.mjs';
 import { scanMarkdown } from './scan.mjs';
+import { compareScans, changesMarkdown } from './changes.mjs';
 import { fixBlock } from './fix-ui.mjs';
 const $ = (id) => document.getElementById(id);
 const el = (tag, text = '', cls = '') => {
@@ -31,7 +32,9 @@ export function scanInWorker({ source, assets }, scan) {
 export function setupScan({ source, assets, download }) {
   let worker = null,
     timer,
-    report = null;
+    report = null,
+    changes = null,
+    beforeSql = '';
   const say = (text) => ($('scanStatus').textContent = text);
   function done() {
     clearTimeout(timer);
@@ -121,6 +124,19 @@ export function setupScan({ source, assets, download }) {
     $('scanSave').hidden = false;
   }
   $('scanOpen').onclick = () => $('scanDialog').showModal();
+  $('scanBefore').onclick = () => {
+    $('scanBeforeFile').value = '';
+    $('scanBeforeFile').click();
+  };
+  $('scanBeforeFile').onchange = async () => {
+    try {
+      const parts = await Promise.all([...$('scanBeforeFile').files].map(async (f) => ({ name: f.name, text: await f.text() })));
+      beforeSql = !parts.length ? '' : parts.length === 1 ? parts[0].text : mergeSql(parts);
+      $('scanBeforeInfo').textContent = parts.length ? `Earlier version loaded (${parts.length} ${parts.length === 1 ? 'file' : 'files'})` : '';
+    } catch (e) {
+      $('scanBeforeInfo').textContent = e.message;
+    }
+  };
   $('scanDialog').addEventListener('close', done);
   $('scanImport').onclick = () => {
     $('scanFile').value = '';
@@ -143,7 +159,7 @@ export function setupScan({ source, assets, download }) {
     }
   };
   $('scanSave').onclick = () =>
-    report && download('project-check.md', scanMarkdown(report), 'text/markdown');
+    report && download('project-check.md', (changes ? changesMarkdown(changes) + '\n---\n\n' : '') + scanMarkdown(report), 'text/markdown');
   $('scanRun').onclick = () => {
     const sql = $('scanSql').value;
     $('scanOut').replaceChildren();
@@ -165,11 +181,32 @@ export function setupScan({ source, assets, download }) {
       say(text);
     };
     worker.onerror = (e) => stop(e.message || 'The local database could not start.');
-    worker.onmessage = ({ data }) => {
+    worker.onmessage = async ({ data }) => {
       if (data.error) return stop('Could not check this project. ' + data.error);
       done();
       report = data.scan;
+      changes = null;
       show(report);
+      if (!beforeSql.trim()) return;
+      // The earlier version runs in its own worker and database, then the two are compared.
+      try {
+        const statusText = $('scanStatus').textContent;
+        say('Checking the earlier version…');
+        const old = await scanInWorker({ source, assets }, { sql: beforeSql, supabaseDefaults: $('scanDefaults').checked, staff: $('scanStaff').value.split(',').map((x) => x.trim()).filter(Boolean) });
+        changes = compareScans(old, report);
+        const box = el('div', '', 'scanTable');
+        const c = changes.summary;
+        box.append(el('b', 'Compared with the earlier version'));
+        box.append(el('p', `${c.newWeak} new weak · ${c.newReview} new to review · ${c.fixed} fixed · ${c.access} other access changes`, 'finding ' + (c.newWeak ? 'high' : c.newReview ? 'medium' : 'info')));
+        for (const p of changes.problems) box.append(el('p', 'New: ' + p.on + ': ' + p.text, 'finding ' + p.level));
+        for (const p of changes.fixed) box.append(el('p', 'Fixed: ' + p.on + ': ' + p.text, 'finding info'));
+        for (const a of [...changes.added.map((n) => n + ': new table.'), ...changes.removed.map((n) => n + ': table removed.'), ...changes.access]) box.append(el('p', a, 'finding info'));
+        if (!c.newWeak && !c.newReview && !c.fixed && !c.access) box.append(el('p', 'No change in who can reach what.', 'finding info'));
+        $('scanOut').prepend(box);
+        say(statusText);
+      } catch (e) {
+        say('The earlier version could not be checked. ' + e.message);
+      }
     };
     timer = setTimeout(() => stop('The check exceeded 60 seconds. Try fewer files.'), 60000);
     worker.postMessage({ assets, scan: { sql, supabaseDefaults: $('scanDefaults').checked,

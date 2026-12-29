@@ -1,4 +1,4 @@
-# Supabase RLS Planner 4.2
+# Supabase RLS Planner 4.3
 
 **Plan who can view, create, edit, or delete data in your Supabase app. Test row-level security (RLS) policies offline with fictional users.**
 
@@ -56,6 +56,26 @@ npm run --silent all -- path/to/your-project --staff public.staff --site https:/
 The overall result is the worst result among the areas that were checked. An area that could not be checked says **Not checked** and why. That is not a pass. The saved report holds the scorecard, then the full report for each part, with fixes. The command exits with 1 when any area is Weak.
 
 [A made-up project](examples/project) with planted mistakes is included to try: `npm run --silent all -- examples/project`. See the [tests](studio/scorecard.test.mjs).
+
+## What changed
+
+New in 4.3. Give the planner two versions of a project and it lists every change in who can reach what. This is the check to run after an AI builder, or anyone else, has edited the database.
+
+**In the app:** in **Check whole project**, select **Compare with an earlier version** and open the earlier SQL files, then check as usual.
+
+**From a terminal:**
+
+```sh
+npm run --silent scan -- path/to/new/migrations --before path/to/old/migrations
+```
+
+The report starts with three lists:
+
+- **New problems**: findings that are in the new version and were not in the old one.
+- **Fixed**: findings that are gone.
+- **Access that changed**: tables added or removed, row-level security turned on or off, permissions gained or lost, rules added or removed, and anything the made-up accounts can now do, or can no longer do, to each other's rows.
+
+A change can be intended. The third list is there for a person to read and confirm. The full report for the new version follows. See the [tests](studio/changes.test.mjs).
 
 ## Check a whole project
 

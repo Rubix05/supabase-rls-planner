@@ -43,6 +43,15 @@ with sync_playwright() as pw:
  with p.expect_download() as d:p.click('#scanSave')
  report=d.value.path().read_text()
  assert '| public.notes | Weak | Off | 0 |' in report and 'create table' not in report
+ # Compare with an earlier version: the same SQL with row-level security on for notes.
+ earlier=Path(__import__('tempfile').mkdtemp())/'before.sql'
+ earlier.write_text(SQL+'alter table public.notes enable row level security;\n')
+ p.set_input_files('#scanBeforeFile',str(earlier))
+ assert 'Earlier version loaded' in p.inner_text('#scanBeforeInfo')
+ p.click('#scanRun')
+ p.locator('#scanOut',has_text='Compared with the earlier version').wait_for(timeout=130000)
+ out=p.inner_text('#scanOut')
+ assert 'New: public.notes: Row-level security is off' in out and 'row-level security was turned off' in out
  # Broken SQL gives a plain message, not a crash.
  p.fill('#scanSql','create table public.x(')
  p.click('#scanRun')
