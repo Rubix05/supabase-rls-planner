@@ -1,4 +1,4 @@
-# Supabase RLS Planner 4.7
+# Supabase RLS Planner 4.8
 
 **Plan who can view, create, edit, or delete data in your Supabase app. Test row-level security (RLS) policies offline with fictional users.**
 
@@ -56,6 +56,36 @@ npm run --silent all -- path/to/your-project --staff public.staff --site https:/
 The overall result is the worst result among the areas that were checked. An area that could not be checked says **Not checked** and why. That is not a pass. The saved report holds the scorecard, then the full report for each part, with fixes. The command exits with 1 when any area is Weak.
 
 [A made-up project](examples/project) with planted mistakes is included to try: `npm run --silent all -- examples/project`. See the [tests](studio/scorecard.test.mjs).
+
+## Run it on every change
+
+New in 4.8. On GitHub, the scorecard can run by itself whenever the code changes, and fail the change if any area is Weak. Add a file such as `.github/workflows/security.yml` to your project:
+
+```yaml
+name: Security scorecard
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  scorecard:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Rubix05/supabase-rls-planner@v4
+        with:
+          path: .
+          staff: public.staff
+```
+
+The scorecard and the full report, with fixes, appear on the job's summary page. Nothing leaves GitHub's runner unless you turn on `online` or give a `site`.
+
+| Setting | Meaning | Default |
+| --- | --- | --- |
+| `path` | The project folder. Database files are read from `supabase/migrations` inside it. | `.` |
+| `staff` | Tables you confirm are staff lists, separated by commas. | none |
+| `fail-on` | `weak` fails the job when any area is Weak. `never` only reports. | `weak` |
+| `online` | `true` looks up add-on packages. Sends only package names and versions to osv.dev. | `false` |
+| `site` | Address of a live site you own, to read the headers it sends. | none |
 
 ## What changed
 

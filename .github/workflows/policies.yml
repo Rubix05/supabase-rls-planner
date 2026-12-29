@@ -5,7 +5,7 @@ permissions:
 jobs:
   check:
     runs-on: ubuntu-24.04
-    timeout-minutes: 8
+    timeout-minutes: 20
     services:
       postgres:
         image: postgres:16
@@ -28,6 +28,11 @@ jobs:
       - run: npm run test:harness
       - run: npm run test:studio
       - run: npm run build
+      - name: Try the action on the made-up project
+        uses: ./
+        with:
+          path: examples/project
+          fail-on: never
       - name: Review saved permissions
         run: |
           status=0

@@ -271,7 +271,8 @@ test('A rule that trusts editable profile data is weak', async () => {
       `create policy a on public.notes for select to authenticated
          using ((auth.jwt() -> 'user_metadata' ->> 'role') = 'admin');`,
   );
-  assert.deepEqual(ids(r, 'notes'), ['trusts_profile']);
+  // Since 4.5 the claim is also tried with a made-up account, which adds proof.
+  assert.deepEqual(ids(r, 'notes'), ['trusts_profile', 'profile_claim_works']);
   assert.equal(table(r, 'notes').grade, 'Weak');
 });
 test('An open table with sensitive-looking columns is called out', async () => {

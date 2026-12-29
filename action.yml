@@ -1,0 +1,41 @@
+name: Supabase RLS Planner
+description: One security scorecard for a Supabase project, checked offline on every change.
+branding:
+  icon: shield
+  color: green
+inputs:
+  path:
+    description: The project folder to check. Database files are read from supabase/migrations inside it.
+    default: .
+  staff:
+    description: Tables you confirm are staff lists, separated by commas, such as public.staff.
+    default: ''
+  online:
+    description: Set to true to look up add-on packages for known security holes. Sends only package names and versions to osv.dev.
+    default: 'false'
+  site:
+    description: Address of a live site you own, to read the safety headers it sends. Two page requests.
+    default: ''
+  fail-on:
+    description: Use weak to fail the job when any area is Weak, or never to only report.
+    default: weak
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@v4
+      with:
+        node-version: 24
+    - name: Install the planner
+      shell: bash
+      working-directory: ${{ github.action_path }}
+      run: npm ci --ignore-scripts --omit=dev
+    - name: Check the project
+      shell: bash
+      env:
+        PLANNER_PATH: ${{ inputs.path }}
+        PLANNER_STAFF: ${{ inputs.staff }}
+        PLANNER_ONLINE: ${{ inputs.online }}
+        PLANNER_SITE: ${{ inputs.site }}
+        PLANNER_FAIL_ON: ${{ inputs.fail-on }}
+        PLANNER_HOME: ${{ github.action_path }}
+      run: bash "$PLANNER_HOME/studio/action.sh"

@@ -47,7 +47,7 @@ with sync_playwright() as pw:
  earlier=Path(__import__('tempfile').mkdtemp())/'before.sql'
  earlier.write_text(SQL+'alter table public.notes enable row level security;\n')
  p.set_input_files('#scanBeforeFile',str(earlier))
- assert 'Earlier version loaded' in p.inner_text('#scanBeforeInfo')
+ p.locator('#scanBeforeInfo',has_text='Earlier version loaded').wait_for()
  p.click('#scanRun')
  p.locator('#scanOut',has_text='Compared with the earlier version').wait_for(timeout=130000)
  out=p.inner_text('#scanOut')
