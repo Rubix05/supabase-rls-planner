@@ -2,6 +2,7 @@
 // instance and checks every table for the most common access mistakes. Nothing connects
 // to a live database. A clean result means these checks passed, not that an app is secure.
 import { boot, users } from './engine.mjs';
+import { checkAccounts } from './accounts.mjs';
 
 // Just enough of a Supabase project for typical migrations to load.
 const platform = `
@@ -48,7 +49,7 @@ const people = (who) =>
     : 'any signed-in person';
 const unique = (items) => [...new Set(items)];
 
-export async function scanProject(db, sql, { supabaseDefaults = true } = {}) {
+export async function scanProject(db, sql, { supabaseDefaults = true, staff = [] } = {}) {
   if (typeof sql !== 'string' || !sql.trim()) throw Error('Add the project SQL first.');
   if (sql.length > 250000) throw Error('Use project SQL under 250,000 characters.');
   let extensions = 0;
@@ -197,6 +198,7 @@ export async function scanProject(db, sql, { supabaseDefaults = true } = {}) {
           const soft = acts.some(narrowed);
           findings.push({
             id: 'open_rule',
+            acts: acts.map((a) => verbs[a]),
             level: writes && !soft ? 'high' : 'medium',
             text:
               `Rule "${p.name}" lets ${people(unique(wide.map((w) => w.role)))} ${list(acts.map((a) => verbs[a]))} every row.` +
@@ -438,6 +440,55 @@ export async function scanProject(db, sql, { supabaseDefaults = true } = {}) {
           ],
           grade: 'Weak',
         });
+    // Last, because it leaves made-up rows behind in this throwaway database.
+    stage = 'Test two made-up accounts';
+    let accounts;
+    try {
+      accounts = await checkAccounts(db);
+    } catch (e) {
+      accounts = { tested: [], skipped: [], lists: [], leaks: [], error: (e.message || 'failed').split('\n')[0] };
+    }
+    const entry = (name) => tables.find((t) => t.name === name);
+    for (const leak of accounts.leaks) {
+      const t = entry(leak.table);
+      if (!t || !t.rls) continue;
+      const known = t.findings.filter((f) => f.id === 'open_rule').flatMap((f) => f.acts);
+      const acts = leak.acts.filter((a) => !known.includes(a));
+      if (!acts.length) continue;
+      t.findings.push({
+        id: 'cross_account',
+        level: 'high',
+        text:
+          leak.who === 'anon'
+            ? `Signed-out visitors can ${list(acts)} rows that belong to an account. A made-up account was given a row here and a visitor reached it.`
+            : `One signed-in account can ${list(acts)} rows that belong to another account. Two made-up accounts were each given a row here, and the first reached the second’s.`,
+      });
+    }
+    for (const l of accounts.lists) {
+      const t = entry(l.name);
+      if (!t) continue;
+      const confirmed = staff.includes(l.name);
+      const by = {};
+      for (const r of l.reach) for (const a of r.acts) (by[a] ??= []).push(r.table);
+      t.findings.push({
+        id: 'wide_access',
+        level: confirmed ? 'info' : 'medium',
+        text:
+          `Anyone listed in this table can ${Object.entries(by)
+            .map(([a, names]) => `${a} every account’s rows in ${list(names)}`)
+            .join('; ')}. ` +
+          (confirmed
+            ? 'You marked this as a staff list.'
+            : 'Fine if only your team is listed here. Name it as a staff list to confirm.'),
+      });
+      if (l.selfJoin)
+        t.findings.push({
+          id: 'self_join',
+          level: 'high',
+          text: 'Any signed-in person can add themselves to this table, and people listed here get the wide access described above.',
+        });
+    }
+    for (const t of tables) t.grade = grade(t.findings);
     const count = (g) => tables.filter((t) => t.grade === g).length;
     const others = [...functions, ...views, ...storage];
     return {
@@ -455,6 +506,7 @@ export async function scanProject(db, sql, { supabaseDefaults = true } = {}) {
       functions,
       views,
       storage,
+      accounts,
       checked: {
         functions: procs.length,
         views: rels.length,
@@ -518,6 +570,33 @@ export function scanMarkdown(r) {
     );
   section('Views', r.views);
   section('File storage', r.storage);
+  const acc = r.accounts;
+  if (acc) {
+    lines.push('## Accounts kept apart', '');
+    if (acc.error) lines.push('This test could not run: ' + acc.error, '');
+    else {
+      lines.push(
+        acc.tested.length
+          ? `Two made-up accounts were each given their own row in ${plural(acc.tested.length, 'table')}. One account then tried to view, edit and delete the other’s rows, and a signed-out visitor tried the same. ` +
+              (acc.leaks.length
+                ? 'Some rows were reached. See the tables marked Weak above.'
+                : 'Neither could reach the other account’s rows.') +
+              ` As a control, an ordinary account could view its own row in ${acc.ownVisible} of ${acc.tested.length - acc.lists.filter((l) => acc.tested.includes(l.name)).length} tables.`
+          : 'No table is tied to a user account, so there was nothing to test.',
+        '',
+      );
+      if (acc.lists.length)
+        lines.push(
+          'Staff-style lists found: ' + acc.lists.map((l) => l.name).join(', ') + '. People listed there can reach every account’s rows in some tables, so the test was repeated without that membership.',
+          '',
+        );
+      if (acc.skipped.length)
+        lines.push(
+          'Could not be tested: ' + acc.skipped.map((x) => `${x.table} (${x.reason.replaceAll('|', '/')})`).join('; ') + '.',
+          '',
+        );
+    }
+  }
   const c = r.checked;
   lines.push(
     '## What was checked',
@@ -529,7 +608,7 @@ export function scanMarkdown(r) {
     '',
     'Tables: settings, permissions, rules open to everyone, rules that trust editable profile data, sensitive-looking columns and self-promotion. Functions: who can run the ones that skip row rules, and their search path. The code inside a function is not judged. Views: whether they skip row rules. File storage: a signed-out visitor and a signed-in stranger try to reach one fictional file in each bucket.',
     '',
-    'Not covered: rules that depend on the row (use the 16 checks), teams and membership, sign-in settings, keys and app code.',
+    'Not covered: creating rows inside another account, rules that depend on values the made-up rows do not have, sign-in settings, keys and app code.',
     '',
     'Local PostgreSQL simulation. "No problems found" means these checks passed. It does not mean the app is secure.',
     '',

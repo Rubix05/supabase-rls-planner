@@ -61,11 +61,31 @@ export function setupScan({ source, assets, download }) {
     }
     group('Views', r.views);
     group('File storage', r.storage);
+    const acc = r.accounts;
+    if (acc && !acc.error) {
+      out.append(el('h3', 'Accounts kept apart', 'scanGroup'));
+      out.append(
+        el(
+          'p',
+          acc.tested.length
+            ? `Two made-up accounts were each given their own row in ${acc.tested.length} ${acc.tested.length === 1 ? 'table' : 'tables'}. One then tried to view, edit and delete the other’s rows, and a signed-out visitor tried the same. ` +
+                (acc.leaks.length ? 'Some rows were reached. See the tables marked Weak.' : 'Neither could reach the other account’s rows.')
+            : 'No table is tied to a user account, so there was nothing to test.',
+          'finding ' + (acc.leaks.length ? 'high' : 'info'),
+        ),
+      );
+      if (acc.lists.length)
+        out.append(el('p', 'Staff-style lists found: ' + acc.lists.map((l) => l.name).join(', ') + '.', 'finding info'));
+      if (acc.skipped.length)
+        out.append(
+          el('p', 'Could not be tested: ' + acc.skipped.map((x) => `${x.table} (${x.reason})`).join('; ') + '.', 'finding medium'),
+        );
+    }
     const c = r.checked;
     out.append(
       el(
         'p',
-        `Checked ${s.tables} tables, ${c.functions} functions, ${c.views} views and ${c.buckets} storage buckets. Not covered: rules that depend on the row, teams, sign-in settings, keys and app code. “No problems found” means these checks passed. It does not mean the app is secure.`,
+        `Checked ${s.tables} tables, ${c.functions} functions, ${c.views} views and ${c.buckets} storage buckets. Not covered: sign-in settings, keys and app code. “No problems found” means these checks passed. It does not mean the app is secure.`,
         'hint',
       ),
     );
@@ -127,6 +147,9 @@ export function setupScan({ source, assets, download }) {
       show(report);
     };
     timer = setTimeout(() => stop('The check exceeded 60 seconds. Try fewer files.'), 60000);
-    worker.postMessage({ assets, scan: { sql, supabaseDefaults: $('scanDefaults').checked } });
+    worker.postMessage({ assets, scan: { sql, supabaseDefaults: $('scanDefaults').checked,
+        staff: $('scanStaff').value.split(',').map((x) => x.trim()).filter(Boolean),
+      },
+    });
   };
 }

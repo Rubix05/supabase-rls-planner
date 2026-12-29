@@ -37,6 +37,9 @@ with sync_playwright() as pw:
  assert 'public.all_tasks' in out and 'skips the row rules' in out
  assert 'uploads' in out and 'delete another person' in out
  assert 'public.purge()' in out and 'search path' in out
+ # Two made-up accounts try to reach each other's rows.
+ assert 'Accounts kept apart' in out and 'Some rows were reached' in out
+ assert p.locator('#scanStaff').is_visible()
  with p.expect_download() as d:p.click('#scanSave')
  report=d.value.path().read_text()
  assert '| public.notes | Weak | Off | 0 |' in report and 'create table' not in report

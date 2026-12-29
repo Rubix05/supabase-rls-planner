@@ -1,4 +1,4 @@
-# Supabase RLS Planner 3.5
+# Supabase RLS Planner 3.6
 
 **Plan who can view, create, edit, or delete data in your Supabase app. Test row-level security (RLS) policies offline with fictional users.**
 
@@ -33,7 +33,7 @@ The owner is the person the item belongs to. Create means creating another item 
 
 ## Check a whole project
 
-Point the planner at every SQL file in a project and it checks each table, function, view and storage bucket for the mistakes behind most real data leaks. Tables arrived in 3.4. Functions, views, file storage and the last three table checks arrived in 3.5.
+Point the planner at every SQL file in a project and it checks each table, function, view and storage bucket for the mistakes behind most real data leaks. Tables arrived in 3.4. Functions, views, file storage and the last three table checks arrived in 3.5. The two-account test arrived in 3.6.
 
 **In the app:** select **Developer mode**, then **Check whole project**. Choose **Open SQL files** and pick every file in your project's `supabase/migrations` folder, or paste the SQL. Select **Check every table**. **Save report** downloads the result as a Markdown file.
 
@@ -69,9 +69,24 @@ What it looks for elsewhere:
 - **Views that skip row rules.** A view over a protected table shows every row unless it is created `with (security_invoker = true)`. Weak when an app role can read it. Saved (materialized) views have no row rules at all. Review.
 - **File storage.** One fictional file is placed in the owner's own folder in each bucket. A signed-out visitor and a signed-in stranger then try to view, change and delete it, and to add a file to that folder. Any write that works is Weak. A view that works is Review, because some buckets are meant to be shared. Buckets named only inside a rule are tested too.
 
+### Accounts kept apart
+
+New in 3.6. This is the test for teams, customers and staff. You do not describe your roles first.
+
+1. The planner makes up two accounts and gives each its own row in every table. It follows the project's own links between tables, so a made-up customer gets a made-up job, and that job gets its own updates and files.
+2. The first account tries to view, edit and delete the second account's row in every table tied to an account. A signed-out visitor tries the same. Writes are tried with and without naming the row.
+3. If the first account can reach the other's rows, the planner takes it off each table that links straight to a user, one at a time. When the access goes away, that table is a **staff-style list**: being listed there is what grants the wide access.
+4. The test is then repeated with the account taken off every staff-style list. Anything it can still reach is **Weak**.
+
+A staff-style list is reported as **Review**, with the tables its members can view, edit and delete. That is a question only you can answer: is everyone on that list really staff? To confirm, type the table name in **Staff list tables** or pass `--staff public.staff`, and it becomes a note. If any signed-in person can add themselves to the list, that is **Weak** either way.
+
+The report also gives a control: in how many tables an ordinary account could view its own row. If that number is low, "blocked" means less, because the rules may be blocking everyone.
+
+Limits of this test. Made-up rows use simple values, so a rule that depends on a particular value, such as `is_public = true`, is tested only with the value the row happened to get. Columns are filled by type and by the allowed values named in a check; a table whose checks cannot be met is listed as not tested, with the reason. Triggers are paused while rows are made up. A column counts as "the user" when it links to `auth.users`, or is a UUID named like `user_id` or `owner_id`. Access granted by a sign-in claim instead of a table is not explored, because both accounts get ordinary claims. Creating a row inside another account is not tried yet.
+
 By default the check gives the `anon` and `authenticated` roles full permission on new tables, the way Supabase has set up the `public` schema, unless your SQL takes it away. Untick **Use Supabase's default table permissions**, or pass `--no-supabase-defaults`, to count only the grants your SQL contains. Newer Supabase projects may not grant these by default, so check which applies to yours.
 
-Limits. A rule that depends on the row, such as "the owner", is not judged here. Use the 16 checks in developer mode for that. Teams and membership are not modelled: the signed-in stranger belongs to nothing. The storage test assumes the first folder in a file's path is the owner's user ID, or that the owner column is used; apps with another layout can still be tested, since the stranger owns nothing either way. Column names are matched by pattern, so expect some false alarms and misses. `create extension` lines are left out so the SQL can load. The local database stands in for Supabase's storage and realtime pieces only far enough for typical migrations to load, and SQL that needs more will stop with an error. The report includes table, rule, function and bucket names, so read it before sharing. The command exits with 0 when nothing is Weak, 1 when something is, and 2 when the SQL could not load. Add `--json` for machine-readable output. See the [tests](studio/scan.test.mjs).
+Limits. A rule that depends on the row, such as "the owner", is not judged here. Use the two-account test above, or the 16 checks in developer mode, for that. The storage test assumes the first folder in a file's path is the owner's user ID, or that the owner column is used; apps with another layout can still be tested, since the stranger owns nothing either way. Column names are matched by pattern, so expect some false alarms and misses. `create extension` lines are left out so the SQL can load. The local database stands in for Supabase's storage and realtime pieces only far enough for typical migrations to load, and SQL that needs more will stop with an error. The report includes table, rule, function and bucket names, so read it before sharing. The command exits with 0 when nothing is Weak, 1 when something is, and 2 when the SQL could not load. Add `--json` for machine-readable output and `--staff schema.table` to confirm a staff list. See the tests for the [checks](studio/scan.test.mjs) and the [two-account test](studio/accounts.test.mjs).
 
 ## Developer mode
 
