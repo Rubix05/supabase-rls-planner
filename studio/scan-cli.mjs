@@ -26,6 +26,7 @@ try {
     throw Error(
       'Usage: npm run scan -- <folder of .sql files or one .sql file> [--before <earlier version>] [--staff public.staff] [--export] [--json] [--no-supabase-defaults]',
     );
+  const officialSql = flag('--no-official') ? '' : await readFile(new URL('../third-party/splinter/splinter.sql', import.meta.url), 'utf8').catch(() => '');
   async function load(path) {
     if (!(await stat(path)).isDirectory()) return readFile(path, 'utf8');
     const names = (await readdir(path)).filter((n) => n.endsWith('.sql'));
@@ -35,7 +36,7 @@ try {
   async function run(path) {
     const db = new PGlite();
     try {
-      return await scanProject(db, await load(path), { supabaseDefaults: plain ? false : undefined, staff, fromExport });
+      return await scanProject(db, await load(path), { supabaseDefaults: plain ? false : undefined, staff, fromExport, officialSql });
     } finally {
       await db.close();
     }

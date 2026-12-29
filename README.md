@@ -1,4 +1,4 @@
-# Supabase RLS Planner 4.6
+# Supabase RLS Planner 4.7
 
 **Plan who can view, create, edit, or delete data in your Supabase app. Test row-level security (RLS) policies offline with fictional users.**
 
@@ -161,6 +161,14 @@ A third round in 4.6 went after the features added in 4.1 to 4.5 and fixed eight
 - The scorecard gave up entirely when the database files could not be loaded. It now marks the database areas as not checked, with the reason, and reports the rest.
 
 More projects now load: the stand-in database knows `uuid_generate_v4()`, `moddatetime`, `citext`, `cron.schedule`, the usual Supabase roles and the common `auth.users` columns.
+
+### Supabase's own checks, as a second opinion
+
+New in 4.7. Supabase publishes the checks behind its Security Advisor as an open project called [Splinter](https://github.com/supabase/splinter). The planner carries a copy and runs it against the stand-in database, offline, after its own checks. Their errors count as **Weak**. Their warnings are shown as notes, because the planner's own checks already try those cases out. Performance advice is left out. Add `--no-official` to skip them.
+
+The two sets of checks work differently. Splinter reads how the database is set up. The planner also tries things as made-up people. On the [example project](examples/project-check.sql), both flag the view that skips the row rules, and only the two-account test finds that one account can delete another's invoices.
+
+Splinter is Copyright (c) 2024, Supabase, and is included unchanged under the PostgreSQL License. See [third-party/splinter](third-party/splinter). This project is independent and not affiliated with Supabase.
 
 By default the check gives the `anon` and `authenticated` roles full permission on new tables, the way Supabase has set up the `public` schema, unless your SQL takes it away. Untick **Use Supabase's default table permissions**, or pass `--no-supabase-defaults`, to count only the grants your SQL contains. Newer Supabase projects may not grant these by default, so check which applies to yours.
 

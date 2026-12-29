@@ -1,6 +1,6 @@
 // One scorecard for a project folder: npm run all -- path/to/your-project
 import { PGlite } from '@electric-sql/pglite';
-import { stat } from 'node:fs/promises';
+import { stat, readFile } from 'node:fs/promises';
 import { checkFiles, appMarkdown, finish, fingerprintsOf } from './appcheck.mjs';
 import { readLock, lookupPackages } from './packages.mjs';
 import { scanHistory } from './history.mjs';
@@ -43,7 +43,7 @@ try {
   if (sql.length) {
     const db = new PGlite();
     try {
-      scan = await scanProject(db, sql.map((f) => `-- ${f.path}\n${f.text}`).join('\n'), { staff });
+      scan = await scanProject(db, sql.map((f) => `-- ${f.path}\n${f.text}`).join('\n'), { staff, officialSql: await readFile(new URL('../third-party/splinter/splinter.sql', import.meta.url), 'utf8').catch(() => '') });
     } catch (e) {
       // The other areas are still worth reporting.
       scanError = (e.message || 'unknown reason').split('\n')[0].slice(0, 300);

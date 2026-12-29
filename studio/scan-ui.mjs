@@ -29,7 +29,7 @@ export function scanInWorker({ source, assets }, scan) {
     worker.postMessage({ assets, scan });
   });
 }
-export function setupScan({ source, assets, download }) {
+export function setupScan({ source, assets, download, official = '' }) {
   let worker = null,
     timer,
     report = null,
@@ -88,6 +88,12 @@ export function setupScan({ source, assets, download }) {
     }
     group('Views', r.views);
     group('File storage', r.storage);
+    if (r.official?.checked) {
+      out.append(el('h3', 'Supabase’s own checks', 'scanGroup'));
+      if (!r.official.findings.length) out.append(el('p', 'No security findings.', 'finding info'));
+      for (const f of r.official.findings) out.append(el('p', f.name + ': ' + f.text, 'finding ' + f.level));
+      out.append(el('p', 'A second opinion from Splinter, the checks behind Supabase’s Security Advisor. Their errors count as Weak; their warnings are notes. Used under the PostgreSQL License. Not affiliated with Supabase.', 'hint'));
+    }
     const acc = r.accounts;
     if (acc && !acc.error) {
       out.append(el('h3', 'Accounts kept apart', 'scanGroup'));
@@ -209,7 +215,7 @@ export function setupScan({ source, assets, download }) {
       }
     };
     timer = setTimeout(() => stop('The check exceeded 60 seconds. Try fewer files.'), 60000);
-    worker.postMessage({ assets, scan: { sql, supabaseDefaults: $('scanDefaults').checked,
+    worker.postMessage({ assets, scan: { sql, officialSql: official, supabaseDefaults: $('scanDefaults').checked,
         staff: $('scanStaff').value.split(',').map((x) => x.trim()).filter(Boolean),
       },
     });

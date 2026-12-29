@@ -12,7 +12,7 @@ const el = (tag, text = '', cls = '') => {
   n.className = cls;
   return n;
 };
-export function setupAll({ source, assets, download }) {
+export function setupAll({ source, assets, download, official = '' }) {
   let saved = '';
   $('allOpen').onclick = () => $('allDialog').showModal();
   $('allPick').onclick = () => {
@@ -35,7 +35,7 @@ export function setupAll({ source, assets, download }) {
         $('allStatus').textContent = 'Checking the database files…';
         scan = await scanInWorker(
           { source, assets },
-          { sql: sql.map((f) => f.text).join('\n'), staff: $('allStaff').value.split(',').map((x) => x.trim()).filter(Boolean) },
+          { sql: sql.map((f) => f.text).join('\n'), officialSql: official, staff: $('allStaff').value.split(',').map((x) => x.trim()).filter(Boolean) },
         ).catch((e) => ((scanError = e.message), null));
       }
       const card = buildScorecard({ scan, app, scanError });

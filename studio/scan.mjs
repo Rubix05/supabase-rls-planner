@@ -81,7 +81,7 @@ const people = (who) =>
     : 'any signed-in person';
 const unique = (items) => [...new Set(items)];
 
-export async function scanProject(db, sql, { supabaseDefaults, staff = [], fromExport = false } = {}) {
+export async function scanProject(db, sql, { supabaseDefaults, staff = [], fromExport = false, officialSql = '' } = {}) {
   if (typeof sql !== 'string' || !sql.trim()) throw Error('Add the project SQL first.');
   if (sql.length > 250000) throw Error('Use project SQL under 250,000 characters.');
   // An export made from a live database (pg_dump) already lists every permission it has.
@@ -553,6 +553,32 @@ export async function scanProject(db, sql, { supabaseDefaults, staff = [], fromE
           ],
           grade: 'Weak',
         });
+    // Supabase's own checks, when the file was handed in. Their errors count; the rest is advice.
+    stage = 'Run Supabase’s own checks';
+    const official = { checked: false, findings: [], error: '' };
+    if (officialSql) {
+      await db.exec('begin');
+      try {
+        const out = await db.exec(officialSql);
+        const rows = out.findLast((x) => x.fields?.some((f) => f.name === 'cache_key'))?.rows ?? [];
+        official.checked = true;
+        official.findings = rows
+          .filter((x) => (x.categories ?? []).includes('SECURITY'))
+          .map((x) => ({
+            id: 'official_' + x.name,
+            name: x.name,
+            level: x.level === 'ERROR' ? 'high' : 'info',
+            text: `${x.title}. ${String(x.detail).replaceAll('\\`', '`')}`,
+            more: x.remediation ?? '',
+          }))
+          .sort((a, b) => (a.level === b.level ? (a.name < b.name ? -1 : 1) : a.level === 'high' ? -1 : 1));
+      } catch (e) {
+        official.error = (e.message || 'failed').split('\n')[0].slice(0, 200);
+      } finally {
+        await db.exec('rollback');
+        await db.exec('reset all; set search_path = "$user", public, extensions;');
+      }
+    }
     // Last, because it leaves made-up rows behind in this throwaway database.
     stage = 'Test two made-up accounts';
     let accounts;
@@ -703,12 +729,13 @@ export async function scanProject(db, sql, { supabaseDefaults, staff = [], fromE
         otherWeak: others.filter((x) => x.grade === 'Weak').length,
         otherReview: others.filter((x) => x.grade === 'Review').length,
       },
-      ok: count('Weak') === 0 && !others.some((x) => x.grade === 'Weak'),
+      ok: count('Weak') === 0 && !others.some((x) => x.grade === 'Weak') && !official.findings.some((f) => f.level === 'high'),
       tables,
       functions,
       views,
       storage,
       accounts,
+      official,
       checked: {
         functions: procs.length,
         views: rels.length,
@@ -778,6 +805,20 @@ export function scanMarkdown(r) {
     );
   section('Views', r.views);
   section('File storage', r.storage);
+  const off = r.official;
+  if (off?.checked || off?.error) {
+    lines.push('## Supabase’s own checks', '');
+    if (off.error) lines.push('These could not be run: ' + off.error, '');
+    else if (!off.findings.length) lines.push('No security findings.', '');
+    else {
+      for (const f of off.findings) lines.push(`- **${f.level === 'high' ? 'Weak' : 'Note'}:** ${f.name}: ${f.text.replaceAll('|', '/')}` + (f.more ? ` More: ${f.more}` : ''));
+      lines.push('');
+    }
+    lines.push(
+      'A second opinion from Splinter, the checks behind Supabase’s Security Advisor, run here against the stand-in database. Their errors count as Weak. Their warnings are shown as notes, because the planner’s own checks above already try those cases out. Splinter is Copyright (c) 2024, Supabase, used under the PostgreSQL License. This project is not affiliated with Supabase.',
+      '',
+    );
+  }
   const acc = r.accounts;
   if (acc) {
     lines.push('## Accounts kept apart', '');

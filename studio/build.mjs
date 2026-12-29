@@ -32,7 +32,8 @@ const assets = {
   init: await pack('initdb.wasm'),
   fs: await pack('pglite.data'),
 };
-const data = JSON.stringify({ fixtures, assets, source: await bundle('worker') }).replaceAll(
+const official = await read('third-party/splinter/splinter.sql');
+const data = JSON.stringify({ fixtures, assets, official, source: await bundle('worker') }).replaceAll(
   '<',
   '\\u003c',
 );
@@ -41,7 +42,9 @@ const license =
   '\n\nPGlite 0.6.4 · bundled for offline use\n' +
   (await read(dir + 'LICENSE')) +
   '\n' +
-  (await read('studio/postgres-notice.txt'));
+  (await read('studio/postgres-notice.txt')) +
+  '\n\nSplinter (Supabase’s database checks) · bundled unchanged\n' +
+  (await read('third-party/splinter/LICENSE'));
 const js = await bundle('app'),
   css = (await read('studio/style.css')) + '\n' + (await read('studio/guided.css'));
 const guide = await read('studio/guided.html');

@@ -13,7 +13,7 @@ let last = null,
   changes = null;
 import { actors, actions, validate, buildCases } from './engine.mjs';
 const $ = (id) => document.getElementById(id);
-const { fixtures, source, assets } = window.offline;
+const { fixtures, source, assets, official } = window.offline;
 let expect,
   setup,
   rows = [],
@@ -583,6 +583,6 @@ document.addEventListener('keydown', (e) => {
   }
 });
 preset();
-setupScan({ source, assets, download });
+setupScan({ source, assets, download, official });
 setupApp({ download });
-setupAll({ source, assets, download });
+setupAll({ source, assets, download, official });
