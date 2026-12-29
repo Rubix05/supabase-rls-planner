@@ -38,17 +38,21 @@ try {
   }
   finish(app);
   const sql = migrationsOf(files);
-  let scan = null;
+  let scan = null,
+    scanError = '';
   if (sql.length) {
     const db = new PGlite();
     try {
       scan = await scanProject(db, sql.map((f) => `-- ${f.path}\n${f.text}`).join('\n'), { staff });
+    } catch (e) {
+      // The other areas are still worth reporting.
+      scanError = (e.message || 'unknown reason').split('\n')[0].slice(0, 300);
     } finally {
       await db.close();
     }
   }
   const site = address ? await checkSite(address, (url, init) => fetch(url, { ...init, signal: AbortSignal.timeout(15000) })) : null;
-  const scorecard = buildScorecard({ scan, app, site });
+  const scorecard = buildScorecard({ scan, app, site, scanError });
   if (json) process.stdout.write(JSON.stringify({ scorecard, scan, app, site }, null, 2) + '\n');
   else
     process.stdout.write(

@@ -5,7 +5,7 @@ const list = (items) => (items.length < 2 ? items.join('') : items.slice(0, -1).
 
 export function compareScans(before, after) {
   const items = (r) => [...r.tables, ...r.functions, ...r.views, ...r.storage];
-  const key = (f) => f.id + '|' + f.level;
+  const key = (f) => f.id + '|' + f.level + '|' + f.text;
   const flat = (r) => items(r).flatMap((x) => x.findings.filter((f) => f.level !== 'info').map((f) => ({ ...f, on: x.name })));
   const [was, now] = [flat(before), flat(after)];
   const has = (set, f) => set.some((g) => g.on === f.on && key(g) === key(f));
@@ -31,6 +31,8 @@ export function compareScans(before, after) {
       access.push(`${t.name}: ${rule(r)} was added (${r.action === 'ALL' ? 'all actions' : verbs[r.action]}).`);
     for (const r of old.rules.filter((r) => !t.rules.some((o) => o.name === r.name)))
       access.push(`${t.name}: ${rule(r)} was removed.`);
+    for (const r of t.rules.filter((r) => old.rules.some((o) => o.name === r.name && o.print !== r.print)))
+      access.push(`${t.name}: ${rule(r)} was changed. Read the new version to see what it now allows.`);
   }
   // What the made-up accounts could actually do, before and after.
   const reach = (r) => (r.accounts?.leaks ?? []).flatMap((l) => l.acts.map((a) => `${l.table}|${l.who}|${a}|${l.tied ? 1 : 0}`));

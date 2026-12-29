@@ -1,4 +1,4 @@
-# Supabase RLS Planner 4.5
+# Supabase RLS Planner 4.6
 
 **Plan who can view, create, edit, or delete data in your Supabase app. Test row-level security (RLS) policies offline with fictional users.**
 
@@ -151,6 +151,14 @@ Version 3.7 came from trying to fool versions 3.4 to 3.6 with tricky rules. Each
 - Procedures that skip row rules.
 
 Two false alarms were removed. A table permission without access to its schema no longer counts as exposed. An add-only rule for visitors is Review, not Weak.
+
+A third round in 4.6 went after the features added in 4.1 to 4.5 and fixed eight more misses, each with a [regression test](studio/stress3.test.mjs):
+
+- A function handed a list of IDs, or an ID as text, was not exercised.
+- A function that returns a single value about another account was not noticed. The planner now makes the same call with IDs that belong to nobody and compares the answers.
+- A claim kept as a list of roles, or read by path, was not found.
+- In **What changed**, a second problem of the same kind on one table was not listed as new, and a rule that kept its name but changed what it allows was not reported.
+- The scorecard gave up entirely when the database files could not be loaded. It now marks the database areas as not checked, with the reason, and reports the rest.
 
 More projects now load: the stand-in database knows `uuid_generate_v4()`, `moddatetime`, `citext`, `cron.schedule`, the usual Supabase roles and the common `auth.users` columns.
 

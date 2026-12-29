@@ -29,15 +29,16 @@ export function setupAll({ source, assets, download }) {
       const files = await readPicked($('allFolder').files);
       const app = checkFiles(files);
       const sql = files.filter((f) => /(^|\/)supabase\/migrations\/[^/]+\.sql$/.test(f.path)).sort((a, b) => (a.path < b.path ? -1 : 1));
-      let scan = null;
+      let scan = null,
+        scanError = '';
       if (sql.length) {
         $('allStatus').textContent = 'Checking the database files…';
         scan = await scanInWorker(
           { source, assets },
           { sql: sql.map((f) => f.text).join('\n'), staff: $('allStaff').value.split(',').map((x) => x.trim()).filter(Boolean) },
-        );
+        ).catch((e) => ((scanError = e.message), null));
       }
-      const card = buildScorecard({ scan, app });
+      const card = buildScorecard({ scan, app, scanError });
       const table = el('table', '', 'scoreTable');
       for (const a of card.areas) {
         const row = el('tr');

@@ -57,6 +57,15 @@ const harmless =
   /^(SET\b|RESET\b|COMMENT ON\b|SELECT\s+pg_catalog\.set_config\b|CREATE\s+EXTENSION\b|ALTER\s+EXTENSION\b|(ALTER|CREATE)\s+PUBLICATION\b|ALTER\s+DEFAULT\s+PRIVILEGES\b|(ALTER|CREATE)\s+ROLE\b|CREATE\s+SCHEMA\b|(ALTER|CREATE)\s+EVENT\s+TRIGGER\b|ALTER\s+[A-Z ]+?\s+(ONLY\s+)?[^\s]+(\s*\([^)]*\))?\s+OWNER\s+TO\b)/i;
 const platformSchema = /\b"?(auth|storage|extensions|graphql|graphql_public|vault|realtime|pgsodium|pgbouncer|net|supabase_functions|supabase_migrations|cron)"?\./i;
 const head = (statement) => bare(statement).replace(/\s+/g, ' ').slice(0, 90);
+function stamp(text) {
+  let a = 5381,
+    b = 52711;
+  for (let i = 0; i < text.length; i++) {
+    a = (a * 33) ^ text.charCodeAt(i);
+    b = (b * 31) ^ text.charCodeAt(i);
+  }
+  return (a >>> 0).toString(16) + (b >>> 0).toString(16);
+}
 const ident = (name) => '"' + String(name).replaceAll('"', '""') + '"';
 const ownerColumn = /(^|_)(user|owner|member|profile|author|creator|created_by|uid)(_id)?$/i;
 const roles = ['anon', 'authenticated'];
@@ -352,6 +361,8 @@ export async function scanProject(db, sql, { supabaseDefaults, staff = [], fromE
           name: p.name,
           action: p.cmd === '*' ? 'ALL' : commands[p.cmd],
           roles: p.roles,
+          // A stand-in for what the rule says, so a later version can be compared without keeping the SQL.
+          print: stamp([p.cmd, p.permissive, p.roles.join(','), p.using, p.check].join('|')),
         })),
         findings,
         grade: grade(findings),
@@ -558,6 +569,8 @@ export async function scanProject(db, sql, { supabaseDefaults, staff = [], fromE
       const known = t.findings.filter((f) => f.id === 'open_rule').flatMap((f) => f.acts);
       // An edit rule with an open check already explains handing a row to someone else.
       if (t.findings.some((f) => f.id === 'open_check')) known.push('create');
+      // A rule that lets anyone edit any row already explains taking rows over or handing them on.
+      if (known.includes('edit')) known.push('take over', 'create');
       const acts = leak.acts.filter((a) => !known.includes(a));
       if (!acts.length) continue;
       const hard = acts.filter((a) => a !== 'create');

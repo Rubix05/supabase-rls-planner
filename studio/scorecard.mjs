@@ -3,7 +3,8 @@
 const grade = (findings) =>
   findings.some((f) => f.level === 'high') ? 'Weak' : findings.some((f) => f.level === 'medium') ? 'Review' : 'No problems found';
 
-export function buildScorecard({ scan = null, app = null, site = null }) {
+export function buildScorecard({ scan = null, app = null, site = null, scanError = '' }) {
+  const noDatabase = scanError ? 'The database files could not be loaded: ' + scanError : 'No database files were found.';
   const flat = (items) => items.flatMap((x) => x.findings.map((f) => ({ ...f, on: x.name })));
   const area = (id, name, checked, findings, why, risk = '') => ({
     id,
@@ -20,8 +21,8 @@ export function buildScorecard({ scan = null, app = null, site = null }) {
   const setup = 'Security misconfiguration';
   const headers = site ? site.findings : (app?.headers.findings ?? []);
   const areas = [
-    area('tables', 'Database: tables and rules', !!scan, scan ? flat(scan.tables) : [], 'No database files were found.', access),
-    area('other', 'Database: functions, views and file storage', !!scan, scan ? flat([...scan.functions, ...scan.views, ...scan.storage]) : [], 'No database files were found.', access),
+    area('tables', 'Database: tables and rules', !!scan, scan ? flat(scan.tables) : [], noDatabase, access),
+    area('other', 'Database: functions, views and file storage', !!scan, scan ? flat([...scan.functions, ...scan.views, ...scan.storage]) : [], noDatabase, access),
     area('keys', 'Secret keys', !!app, app ? [...app.secrets, ...app.history.findings] : [], 'No project folder was read.'),
     area('signin', 'Sign-in settings', !!app?.settingsFile, app?.settings ?? [], 'No supabase/config.toml file was found.', setup),
     area('headers', 'Website safety headers', !!site || !!app?.headers.files.length, headers, 'No hosting settings file was found and no site address was given.', setup),

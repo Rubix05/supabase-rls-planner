@@ -519,7 +519,10 @@ export async function checkAccounts(db) {
         worlds.b.uid,
       ].filter(Boolean)).slice(0, 5);
     }
+    if (type === 'uuid[]') return guesses({ ...arg, type: 'uuid' }).map((id) => `{${id}}`);
     if (/^(smallint|integer|bigint)/.test(type)) return unique([...named.map((t) => idOf(t, 'int')), '1'].filter(Boolean));
+    // An ID passed as text.
+    if (/^(text|character|citext)/.test(type) && /(^|_)(id|uuid)$/i.test(arg.name)) return guesses({ ...arg, type: 'uuid' });
     if (/^(text|character|citext)/.test(type)) return [/mail/.test(stem) ? worlds.b.email : 'sample'];
     if (/^(numeric|real|double)/.test(type)) return ['1'];
     if (type === 'boolean') return ['true'];
@@ -558,10 +561,23 @@ export async function checkAccounts(db) {
         options.forEach((o, i) => o.slice(1).forEach((v) => vectors.length < 6 && vectors.push(options.map((x, j) => (j === i ? v : x[0])))));
         const list = f.args.map((a, i) => `$${i + 1}::${a.type}`).join(', ');
         const wantsData = f.many || f.rowtype || /^jsonb?$/.test(f.returns);
+        // The same call with IDs that belong to nobody, to tell "about that account" from "always the same".
+        const nobody = '00000000-0000-4000-8000-00000000dead';
+        const blank = f.args.map((a, i) =>
+          a.type === 'uuid' || (/^(text|character|citext)/.test(a.type) && /(^|_)(id|uuid)$/i.test(a.name))
+            ? nobody
+            : a.type === 'uuid[]'
+              ? `{${nobody}}`
+              : /^(smallint|integer|bigint)/.test(a.type)
+                ? '999999'
+                : options[i][0],
+        );
+        const plainValue = f.many || f.returns === 'boolean' || f.returns === 'void';
         const sql = f.many ? `select count(*)::int as n from ${f.call}(${list})` : `select ${f.call}(${list}) as v`;
         for (const [role, uid, allowed] of [['anon', null, f.anon], ['authenticated', worlds.a.uid, f.signed]]) {
           if (!allowed) continue;
           const effects = new Set();
+          const empty = plainValue ? null : await asRole(role, uid, async () => JSON.stringify((await db.query(sql, blank)).rows[0]?.v ?? null));
           for (const values of vectors) {
             const attempt = async () => {
               const reply = await db.query(sql, values);
@@ -569,8 +585,14 @@ export async function checkAccounts(db) {
               const found = [];
               const got = reply.rows[0];
               if (f.many && got?.n > 0) found.push(`returned ${got.n} ${got.n === 1 ? 'row' : 'rows'} when given another account’s IDs`);
-              else if (!f.many && wantsData && got?.v !== null && got?.v !== undefined && !['{}', '[]', 'null', '""'].includes(JSON.stringify(got.v)))
-                found.push(f.rowtype ? 'returned 1 row when given another account’s IDs' : 'returned data when given another account’s IDs');
+              else if (!plainValue && got?.v !== null && got?.v !== undefined && typeof empty === 'string' && JSON.stringify(got.v) !== empty && !['{}', '[]', '""'].includes(JSON.stringify(got.v)))
+                found.push(
+                  f.rowtype
+                    ? 'returned 1 row when given another account’s IDs'
+                    : wantsData
+                      ? 'returned data when given another account’s IDs'
+                      : 'returned a value that depends on another account’s data',
+                );
               const after = await snapshot();
               for (const t of seeded) {
                 const [b, a] = [before.get(t), after.get(t)];
@@ -592,7 +614,7 @@ export async function checkAccounts(db) {
           }
           if (effects.size) {
             const all = [...effects];
-            acted.push({ name: f.name, who: role === 'anon' ? 'anon' : 'account', effects: all, level: all.some((e) => !e.startsWith('added')) ? 'high' : 'medium' });
+            acted.push({ name: f.name, who: role === 'anon' ? 'anon' : 'account', effects: all, level: all.some((e) => !e.startsWith('added') && !e.startsWith('returned a value')) ? 'high' : 'medium' });
             break;
           }
         }
@@ -611,9 +633,12 @@ export async function checkAccounts(db) {
     if (!parent && key === 'role' && ['anon', 'authenticated', 'service_role'].includes(String(value))) return;
     if (!parent && ['sub', 'email', 'aud', 'exp', 'iat', 'session_id', 'phone'].includes(key)) return;
     if (parent && !['app_metadata', 'user_metadata'].includes(parent)) return;
-    const name = `${parent ? parent + '.' : ''}${key} = ${value}`;
+    const name = `${parent ? parent + '.' : ''}${key} ${Array.isArray(value) ? 'contains ' + value[0] : '= ' + value}`;
     if (wanted.size < 6) wanted.set(name, { claim: name, parent: parent || null, key, value });
   };
+  const listPath = String.raw`\s*\)*\s*(?:->\s*'(\w+)'(?:::text)?\s*\)*\s*)?->\s*'(\w+)'(?:::text)?\s*\)*\s*\?\s*'([^']+)'`;
+  for (const m of sources.matchAll(new RegExp(token + listPath, 'gi'))) note(m[1], m[2], [m[3]]);
+  for (const m of sources.matchAll(new RegExp(token + String.raw`\s*\)*\s*#>>\s*'\{(\w+),(\w+)\}'(?:::text\[\])?\s*\)*\s*=\s*'([^']+)'`, 'gi'))) note(m[1], m[2], m[3]);
   for (const m of sources.matchAll(new RegExp(token + path + String.raw`(?:=|<>|!=|IN\s*\(|=\s*ANY\s*\(\s*\(?\s*ARRAY\s*\[)\s*\(?\s*'([^']+)'`, 'gi'))) note(m[1], m[2], m[3]);
   for (const m of sources.matchAll(new RegExp(token + path + String.raw`::\s*bool`, 'gi'))) note(m[1], m[2], true);
   const claimsFound = [];
