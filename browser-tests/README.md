@@ -8,6 +8,7 @@ python -m playwright install chromium
 python browser-tests/guided.py
 python browser-tests/flows.py
 python browser-tests/scan.py
+python browser-tests/app.py
 ```
 
 The guided test checks example cancellation, matching and differing plans, unknown and stale replies, summary downloads, saved plans, narrow screens and mode switching. It uses simulated replies and checks for network requests.
@@ -19,3 +20,5 @@ The browser flow also checks the before-and-after example, downloadable review s
 The developer flow also checks before-and-after lines in the downloaded report, previews and cancels a guided import, and applies both in-memory and saved plans while keeping SQL and sample fields intact.
 
 The project check test runs a two-table example, checks the result and the saved report, tries broken SQL, checks a narrow screen and checks for HTTP requests.
+
+The app files test builds a made-up project folder in a temporary directory, checks that a planted key is reported without being shown, that dependency folders are skipped, and that no HTTP requests are made.

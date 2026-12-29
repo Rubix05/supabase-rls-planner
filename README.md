@@ -1,8 +1,8 @@
-# Supabase RLS Planner 3.7
+# Supabase RLS Planner 3.8
 
 **Plan who can view, create, edit, or delete data in your Supabase app. Test row-level security (RLS) policies offline with fictional users.**
 
-**[Get the offline app](dist/supabase-rls-planner.html)** · [Try a one-minute example](#try-it-without-writing-code) · [Check a whole project](#check-a-whole-project) · [Test your own rules](#developer-mode)
+**[Get the offline app](dist/supabase-rls-planner.html)** · [Try a one-minute example](#try-it-without-writing-code) · [Check a whole project](#check-a-whole-project) · [Check app files](#check-app-files) · [Test your own rules](#developer-mode)
 
 On GitHub, open the offline app link above and choose **Download raw file**. Open the downloaded HTML in a desktop browser. No account or installation required.
 
@@ -109,6 +109,31 @@ By default the check gives the `anon` and `authenticated` roles full permission 
 
 Limits. Functions that need input are not run. The storage test assumes the first folder in a file's path is the owner's user ID, or that the owner column is used; apps with another layout can still be tested, since the stranger owns nothing either way. Column names are matched by pattern, so expect some false alarms and misses. `create extension` lines are left out so the SQL can load. The local database stands in for Supabase's storage and realtime pieces only far enough for typical migrations to load, and SQL that needs more will stop with an error. The report includes table, rule, function and bucket names, so read it before sharing. The command exits with 0 when nothing is Weak, 1 when something is, and 2 when the SQL could not load. Add `--json` for machine-readable output and `--staff schema.table` to confirm a staff list. See the tests for the [checks](studio/scan.test.mjs) and the [two-account test](studio/accounts.test.mjs).
 
+## Check app files
+
+New in 3.8. The database is one way data leaks. The other common way is a secret key left where visitors can find it. This check reads a project folder on your computer and looks for two things.
+
+**In the app:** select **Developer mode**, then **Check app files**, then **Choose project folder**. Your browser may ask you to confirm an "upload". The files only go to the page you have open, which has no server.
+
+**From a terminal:**
+
+```sh
+npm run --silent app -- path/to/your-project
+```
+
+**Secret keys.** A found key is never copied into the report. You get its kind, file and line.
+
+- Kinds recognised by their shape: Supabase service role and secret keys, a database address with its password, Stripe live keys, Anthropic and OpenAI keys, AWS access keys, GitHub tokens, private keys, SendGrid and Slack tokens. A Google API key is Review, because some are meant for the browser.
+- The Supabase anon and publishable keys are public by design and are ignored.
+- **Weak** when the key is written into code, is inside the built website, or sits in a settings file (`.env`) that `.gitignore` does not cover.
+- **Weak** when a key is stored under a name that starts with `VITE_`, `NEXT_PUBLIC_` or a similar prefix. Those prefixes copy the value into the website that visitors download. A secret-sounding name with such a prefix is flagged even with no value.
+- **Note** when the key is in a settings file that git ignores. That is where it belongs.
+- Placeholders such as `your-key-here` and local development addresses are skipped.
+
+**Sign-in settings.** Read from `supabase/config.toml` when the project has one: short passwords, sign-up without confirming an email, anonymous sign-ins, sign-in links that can be sent to almost any address, long-lived codes and sign-ins, and whether two-step sign-in and a bot check are on. That file sets up the local copy of a project. The live project is set in the Supabase dashboard and can differ, so compare the two.
+
+Limits. Keys are found by shape, so an unusual key can be missed and a look-alike can be flagged. Only the files in the folder are read, not the history of earlier versions. Dependency folders, images and files over 5 MB are skipped. Add-on packages with known security holes are not checked, because that needs an internet lookup. The command exits with 0 when nothing is Weak, 1 when something is, and 2 when the folder could not be read. See the [tests](studio/appcheck.test.mjs).
+
 ## Developer mode
 
 Select **Developer mode** at the top. Load a local project or choose a table and prepare its rules. Click **Use guided plan** to preview changes for that table. Choose the current plan or open a saved **access-plan.json**. Check that the record and roles match what you intend, then click **Apply choices**. This copies only the 16 expected answers. The SQL and table settings stay intact. Run the checks separately.
@@ -184,6 +209,7 @@ npm run check
 npm run check -- examples/tasks.json examples/tasks.sql
 npm run --silent review
 npm run --silent scan -- examples/project-check.sql   # exits with 1: the example has planted mistakes
+npm run --silent app -- .
 npm run test:studio
 npm test
 npm run test:harness

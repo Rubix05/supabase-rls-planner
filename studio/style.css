@@ -648,3 +648,4 @@ footer button {
 .check{white-space:nowrap}.check input{width:auto;margin:0}
 .scanGroup{margin:16px 0 4px;font-size:15px}
 .scanLabel{display:block;margin:10px 0 4px;font-size:14px}#scanStaff{width:100%;margin-bottom:10px}
+#appDialog{width:min(760px,94vw)}#appStatus{font-weight:600;margin:14px 0 8px}

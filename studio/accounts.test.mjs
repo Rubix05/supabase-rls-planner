@@ -91,7 +91,7 @@ test('A staff list that anyone can add themselves to is weak', async () => {
 });
 test('Made-up rows satisfy common column rules', async () => {
   const r = await scan(
-    `create type public.kind as enum ('roof', 'gutter');
+    `create type public.kind as enum ('basic', 'plus');
      create table public.jobs(id bigint generated always as identity primary key,
        user_id uuid not null references auth.users(id), title varchar(3) not null,
        email text not null unique check (email = lower(email)),
