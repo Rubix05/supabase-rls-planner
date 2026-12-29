@@ -1,4 +1,4 @@
-# Supabase RLS Planner 3.8
+# Supabase RLS Planner 3.9
 
 **Plan who can view, create, edit, or delete data in your Supabase app. Test row-level security (RLS) policies offline with fictional users.**
 
@@ -111,7 +111,7 @@ Limits. Functions that need input are not run. The storage test assumes the firs
 
 ## Check app files
 
-New in 3.8. The database is one way data leaks. The other common way is a secret key left where visitors can find it. This check reads a project folder on your computer and looks for two things.
+The database is one way data leaks. The other common way is a secret key left where visitors can find it. This check reads a project folder on your computer. Keys and sign-in settings arrived in 3.8. Safety headers, add-on packages and earlier versions arrived in 3.9.
 
 **In the app:** select **Developer mode**, then **Check app files**, then **Choose project folder**. Your browser may ask you to confirm an "upload". The files only go to the page you have open, which has no server.
 
@@ -119,6 +119,7 @@ New in 3.8. The database is one way data leaks. The other common way is a secret
 
 ```sh
 npm run --silent app -- path/to/your-project
+npm run --silent app -- path/to/your-project --online   # also look up add-on packages
 ```
 
 **Secret keys.** A found key is never copied into the report. You get its kind, file and line.
@@ -132,7 +133,13 @@ npm run --silent app -- path/to/your-project
 
 **Sign-in settings.** Read from `supabase/config.toml` when the project has one: short passwords, sign-up without confirming an email, anonymous sign-ins, sign-in links that can be sent to almost any address, long-lived codes and sign-ins, and whether two-step sign-in and a bot check are on. That file sets up the local copy of a project. The live project is set in the Supabase dashboard and can differ, so compare the two.
 
-Limits. Keys are found by shape, so an unusual key can be missed and a look-alike can be flagged. Only the files in the folder are read, not the history of earlier versions. Dependency folders, images and files over 5 MB are skipped. Add-on packages with known security holes are not checked, because that needs an internet lookup. The command exits with 0 when nothing is Weak, 1 when something is, and 2 when the folder could not be read. See the [tests](studio/appcheck.test.mjs).
+**Keys in earlier versions.** Terminal only. Deleting a key from a file does not remove it from a project's saved history. When the folder is a git project, the command reads every earlier version on your computer and reports keys that are no longer in the files, with the file and the short ID of the version. Add `--no-history` to skip this.
+
+**Website safety headers.** Read from hosting files such as `_headers`, `vercel.json`, `netlify.toml` and `next.config.js`. Review when there is no content security policy or nothing stops other sites from framing yours. Notes for three smaller headers. This is what the files ask the host to send, so the live site can differ. With no hosting file, headers are reported as not checked.
+
+**Add-on packages with known security holes.** Terminal only, and only when you add `--online`. This is the one place the tool uses the internet. It reads `package-lock.json`, then sends package names and versions, and nothing else, to the public [OSV database](https://osv.dev). Weak when a package your project uses directly in the live app has a hole rated high or critical. Review for everything else, including packages that come in through other packages or are used only while building. Each finding names the version to update to when one is listed. Without `--online` the report gives the package count and says the lookup was not done. The offline app never does this lookup.
+
+Limits. Keys are found by shape, so an unusual key can be missed and a look-alike can be flagged. Dependency folders, images and files over 5 MB are skipped. Only npm's `package-lock.json` is read, not other lock files. A known hole in a package does not always mean your app can be attacked through it. The command exits with 0 when nothing is Weak, 1 when something is, and 2 when the folder could not be read. See the [tests](studio/appcheck.test.mjs).
 
 ## Developer mode
 
@@ -210,6 +217,7 @@ npm run check -- examples/tasks.json examples/tasks.sql
 npm run --silent review
 npm run --silent scan -- examples/project-check.sql   # exits with 1: the example has planted mistakes
 npm run --silent app -- .
+npm run --silent app -- . --online   # the only command here that uses the network
 npm run test:studio
 npm test
 npm run test:harness

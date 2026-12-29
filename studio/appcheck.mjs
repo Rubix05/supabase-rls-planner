@@ -1,3 +1,4 @@
+import { readLock } from './packages.mjs';
 // Level 3: look through a project's files for leaked keys and loose sign-in settings.
 // Works on file names and text handed to it, so it runs the same in the browser and the
 // terminal, and never opens a network connection. A found key is never copied into the
@@ -58,6 +59,34 @@ const finders = [
     why: 'Some Google keys are meant for the browser. Make sure this one is limited to your site and to the services it needs.',
   },
 ];
+
+// Every key-shaped match in a piece of text. The match itself must never reach a report.
+export function findKeys(text) {
+  const out = [];
+  const taken = [];
+  for (const finder of finders)
+    for (const m of text.matchAll(finder.re)) {
+      if (taken.some(([a, b]) => m.index < b && m.index + m[0].length > a)) continue;
+      // Encoded tokens can contain any letters by chance, so only plain keys get the word test.
+      if ((!finder.encoded && placeholder.test(m[0])) || /^(.)\1+$/.test(m[0].slice(-12))) continue;
+      if (finder.keep && !finder.keep(m)) continue;
+      taken.push([m.index, m.index + m[0].length]);
+      out.push({ id: finder.id, label: finder.label, why: finder.why, level: finder.level ?? 'high', index: m.index, match: m[0] });
+    }
+  return out;
+}
+// A short stand-in for a key, so two sightings can be compared without keeping the key.
+export function fingerprint(text) {
+  let a = 5381,
+    b = 52711;
+  for (let i = 0; i < text.length; i++) {
+    a = (a * 33) ^ text.charCodeAt(i);
+    b = (b * 33) ^ text.charCodeAt(i);
+  }
+  return (a >>> 0).toString(16) + (b >>> 0).toString(16) + text.length;
+}
+export const fingerprintsOf = (files) =>
+  new Set(files.filter((f) => wanted(f.path, f.text.length)).flatMap((f) => findKeys(f.text).map((k) => fingerprint(k.match))));
 
 function gitIgnores(text) {
   const rules = (text || '')
@@ -146,7 +175,37 @@ function checkSettings(text) {
   return found;
 }
 
+// What the project's hosting files ask the host to send with every page.
+const hostFile = /(^|\/)(_headers|netlify\.toml|vercel\.json|firebase\.json|staticwebapp\.config\.json|next\.config\.(js|mjs|ts|cjs)|nuxt\.config\.(js|ts)|svelte\.config\.js|wrangler\.(toml|jsonc?))$/;
+function checkHeaders(files) {
+  const hosts = files.filter((f) => hostFile.test(f.path) && !builtFolder.test(f.path.replace(/^public\//, '')));
+  if (!hosts.length) return { files: [], findings: [] };
+  const text = hosts.map((f) => f.text).join('\n');
+  const pages = files.filter((f) => /(^|\/)index\.html$/.test(f.path)).map((f) => f.text).join('\n');
+  const has = (name) => new RegExp(name, 'i').test(text);
+  const policy = has('content-security-policy') || /http-equiv=["']?content-security-policy/i.test(pages);
+  const findings = [];
+  const add = (id, level, message) => findings.push({ id, level, text: message });
+  if (!policy)
+    add('no_csp', 'medium', 'No content security policy. That is the browser’s main defence if a harmful script ever gets onto a page.');
+  if (!has('x-frame-options') && !has('frame-ancestors'))
+    add('no_frame_guard', 'medium', 'Other sites can show this site inside a frame, a trick used to get people to click things they cannot see. Add X-Frame-Options or frame-ancestors.');
+  if (!has('x-content-type-options')) add('no_sniff_guard', 'info', 'X-Content-Type-Options is not set. It stops browsers from guessing a file’s type.');
+  if (!has('referrer-policy')) add('no_referrer_policy', 'info', 'Referrer-Policy is not set, so full page addresses can be passed to other sites.');
+  if (!has('strict-transport-security')) add('no_https_only', 'info', 'Strict-Transport-Security is not set here. Many hosts add it themselves.');
+  return { files: hosts.map((f) => f.path).sort(), findings };
+}
+
 const rank = { high: 0, medium: 1, info: 2 };
+// Totals and the overall result, recounted after any section is filled in later.
+export function finish(r) {
+  const all = [...r.secrets, ...r.history.findings, ...r.settings, ...r.headers.findings, ...r.packages.findings];
+  const count = (level) => all.filter((x) => x.level === level).length;
+  r.summary = { weak: count('high'), review: count('medium'), notes: count('info') };
+  r.grade = count('high') ? 'Weak' : count('medium') ? 'Review' : 'No problems found';
+  r.ok = count('high') === 0;
+  return r;
+}
 export function checkFiles(files) {
   const usable = files.filter((f) => wanted(f.path, f.text.length));
   const ignores = gitIgnores(usable.find((f) => f.path === '.gitignore')?.text);
@@ -158,20 +217,12 @@ export function checkFiles(files) {
     const isBuilt = builtFolder.test(f.path);
     const lines = f.text.split('\n');
     const lineOf = (index) => f.text.slice(0, index).split('\n').length;
-    const taken = [];
-    let count = 0;
-    for (const finder of finders) {
-      for (const m of f.text.matchAll(finder.re)) {
-        if (count >= 20) break;
-        if (taken.some(([a, b]) => m.index < b && m.index + m[0].length > a)) continue;
-        // Encoded tokens can contain any letters by chance, so only plain keys get the word test.
-        if ((!finder.encoded && placeholder.test(m[0])) || /^(.)\1+$/.test(m[0].slice(-12))) continue;
-        if (finder.keep && !finder.keep(m)) continue;
-        taken.push([m.index, m.index + m[0].length]);
-        count++;
+    for (const m of findKeys(f.text).slice(0, 20)) {
+      {
+        const finder = m;
         const line = lineOf(m.index);
         const name = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=/.exec(lines[line - 1] ?? '')?.[1] ?? '';
-        let level = finder.level ?? 'high';
+        let level = finder.level;
         let where;
         if (isBuilt) where = 'It is inside the built website, which visitors download.';
         else if (isEnv && browserPrefix.test(name))
@@ -210,17 +261,22 @@ export function checkFiles(files) {
   secrets.sort((a, b) => rank[a.level] - rank[b.level] || (a.file < b.file ? -1 : a.file > b.file ? 1 : a.line - b.line));
   const settingsFile = usable.find((f) => /(^|\/)supabase\/config\.toml$/.test(f.path)) ?? null;
   const settings = settingsFile ? checkSettings(settingsFile.text) : [];
-  const all = [...secrets, ...settings];
-  const count = (level) => all.filter((x) => x.level === level).length;
-  return {
+  const lockFile = usable.filter((f) => /(^|\/)package-lock\.json$/.test(f.path)).sort((a, b) => a.path.length - b.path.length)[0];
+  let count = 0;
+  try {
+    count = lockFile ? readLock(lockFile.text).length : 0;
+  } catch {
+    count = 0;
+  }
+  return finish({
     scanned: usable.length,
     secrets,
+    history: { checked: false, commits: 0, findings: [] },
     settings,
     settingsFile: settingsFile?.path ?? null,
-    summary: { weak: count('high'), review: count('medium'), notes: count('info') },
-    grade: count('high') ? 'Weak' : count('medium') ? 'Review' : 'No problems found',
-    ok: count('high') === 0,
-  };
+    headers: checkHeaders(usable),
+    packages: { file: lockFile?.path ?? null, count, checked: false, findings: [] },
+  });
 }
 
 export function appMarkdown(r) {
@@ -235,6 +291,11 @@ export function appMarkdown(r) {
   ];
   if (r.secrets.length) for (const s of r.secrets) lines.push(`- **${label[s.level]}:** ${s.text}`);
   else lines.push('No secret keys were found.');
+  lines.push('', '## Keys in earlier versions', '');
+  if (!r.history.checked)
+    lines.push('Not checked. The terminal command reads the project’s saved history when the folder is a git project.');
+  else if (r.history.findings.length) for (const s of r.history.findings) lines.push(`- **${label[s.level]}:** ${s.text}`);
+  else lines.push(`No other keys were found in ${r.history.commits} earlier ${r.history.commits === 1 ? 'version' : 'versions'}.`);
   lines.push('', '## Sign-in settings', '');
   if (!r.settingsFile) lines.push('No supabase/config.toml file was found, so sign-in settings were not checked.');
   else {
@@ -242,13 +303,29 @@ export function appMarkdown(r) {
     else lines.push('No problems found in ' + r.settingsFile + '.');
     lines.push('', 'These settings come from ' + r.settingsFile + ', which sets up the local copy of the project. The live project is set in the Supabase dashboard and can differ, so compare the two.');
   }
+  lines.push('', '## Website safety headers', '');
+  if (!r.headers.files.length)
+    lines.push('No hosting settings file was found (such as _headers, vercel.json or netlify.toml), so headers were not checked. Some hosts add a few by themselves.');
+  else {
+    if (r.headers.findings.length) for (const s of r.headers.findings) lines.push(`- **${label[s.level]}:** ${s.text}`);
+    else lines.push('The main safety headers are set.');
+    lines.push('', 'Read from ' + r.headers.files.join(', ') + '. This is what the files ask the host to send. The live site can differ.');
+  }
+  lines.push('', '## Add-on packages', '');
+  if (!r.packages.file) lines.push('No package-lock.json file was found, so add-on packages were not checked.');
+  else if (!r.packages.checked)
+    lines.push(
+      `${r.packages.count} add-on ${r.packages.count === 1 ? 'package is' : 'packages are'} listed in ${r.packages.file}. Checking them for known security holes needs an internet lookup. Run the terminal command with --online to do it. That sends only package names and versions to the public OSV database (osv.dev), nothing else.`,
+    );
+  else if (r.packages.findings.length) for (const s of r.packages.findings) lines.push(`- **${label[s.level]}:** ${s.text}`);
+  else lines.push(`No known security holes in ${r.packages.count} add-on packages, according to the OSV database.`);
   lines.push(
     '',
     '## Not checked',
     '',
-    'Add-on packages with known security holes (that needs an internet lookup), the live project’s own settings, leaked-password protection (set only in the dashboard), and website safety headers. Keys are found by their shape, so an unusual key can be missed and a look-alike can be flagged.',
+    'The live project’s own settings, leaked-password protection (set only in the dashboard), and what the live website really sends. Keys are found by their shape, so an unusual key can be missed and a look-alike can be flagged.',
     '',
-    'Everything was read on this computer. Keys are never copied into this report. "No problems found" means these checks passed. It does not mean the app is secure.',
+    (r.packages.checked ? 'Files were read on this computer. Only package names and versions were sent, to osv.dev.' : 'Everything was read on this computer.') + ' Keys are never copied into this report. "No problems found" means these checks passed. It does not mean the app is secure.',
     '',
   );
   return lines.join('\n');

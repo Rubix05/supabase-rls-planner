@@ -32,10 +32,28 @@ export function showApp(r) {
     r.settings,
     r.settingsFile ? 'No problems found in ' + r.settingsFile + '.' : 'No supabase/config.toml file was found, so sign-in settings were not checked.',
   );
+  group(
+    'Website safety headers',
+    r.headers.findings,
+    r.headers.files.length
+      ? 'The main safety headers are set in ' + r.headers.files.join(', ') + '.'
+      : 'No hosting settings file was found (such as _headers, vercel.json or netlify.toml), so headers were not checked.',
+  );
+  out.append(el('h3', 'Add-on packages and earlier versions', 'scanGroup'));
   out.append(
     el(
       'p',
-      'Not checked: add-on packages with known holes, the live project’s own settings and website safety headers. “No problems found” means these checks passed. It does not mean the app is secure.',
+      (r.packages.file
+        ? `${r.packages.count} add-on ${r.packages.count === 1 ? 'package is' : 'packages are'} listed. Looking them up for known security holes needs the internet, so this offline page does not do it. `
+        : 'No package-lock.json file was found. ') +
+        'The terminal command can look packages up when you add --online, and it also reads the project’s earlier versions for keys that were deleted later.',
+      'finding info',
+    ),
+  );
+  out.append(
+    el(
+      'p',
+      'Not checked: the live project’s own settings and what the live website really sends. “No problems found” means these checks passed. It does not mean the app is secure.',
       'hint',
     ),
   );

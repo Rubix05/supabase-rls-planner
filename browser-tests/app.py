@@ -10,6 +10,7 @@ root = Path(tempfile.mkdtemp()) / 'shop'
 (root / 'node_modules' / 'x').mkdir(parents=True)
 (root / 'src' / 'pay.js').write_text('const k = "' + key + '";\n')
 (root / 'node_modules' / 'x' / 'i.js').write_text('const k = "' + key + '";\n')
+(root / '_headers').write_text('/*\n  Cache-Control: no-store\n')
 (root / 'supabase' / 'config.toml').write_text('[auth]\nminimum_password_length = 6\n[auth.email]\nenable_confirmations = false\n')
 
 with sync_playwright() as pw:
@@ -26,10 +27,12 @@ with sync_playwright() as pw:
  p.locator('#appSave').wait_for(state='visible')
  status=p.inner_text('#appStatus')
  print(status,flush=True)
- assert status.startswith('Weak · 2 files read · 1 weak · 2 to review')
+ assert status.startswith('Weak · 3 files read · 1 weak · 4 to review')
  out=p.inner_text('#appOut')
  assert 'Stripe live secret key in src/pay.js, line 1' in out
  assert 'confirming their email' in out and 'node_modules' not in out
+ assert 'Website safety headers' in out and 'No content security policy' in out
+ assert '--online' in out
  assert key not in p.content()
  with p.expect_download() as d:p.click('#appSave')
  report=d.value.path().read_text()
