@@ -4,6 +4,7 @@
 // first account from it and seeing whether the access goes away.
 import { users } from './engine.mjs';
 
+const unique = (items) => [...new Set(items)];
 const quote = (name) => '"' + name.replaceAll('"', '""') + '"';
 const worlds = {
   a: { n: 1, uid: users.owner, email: 'owner@example.invalid' },
@@ -142,10 +143,11 @@ export async function checkAccounts(db) {
       : { role, sub: uid, email: emailOf(uid), aud: 'authenticated', app_metadata: { role: 'member' } };
   // Inside an open transaction: act as a role, then undo everything that happened.
   let mark = 0;
-  const asRole = async (role, uid, work) => {
+  const asRole = async (role, uid, work, pre = '') => {
     const name = 'p' + ++mark;
     await db.exec('savepoint ' + name);
     try {
+      if (pre) await db.exec(pre);
       await db.exec('set local role ' + role);
       await db.query(
         "select set_config('request.jwt.claims',$1,true), set_config('request.jwt.claim.sub',$2,true)",
@@ -474,10 +476,130 @@ export async function checkAccounts(db) {
         }
       }
   });
+  // Functions that skip row rules and need input. One ordinary account calls each with the
+  // other account's IDs. If it then changes, deletes or returns that account's rows, the
+  // function did not check who was calling.
+  const calls = { tried: [], skipped: [] };
+  const acted = [];
+  const needInput = (
+    await db.query(`
+      select n.nspname || '.' || p.proname || '(' || pg_get_function_identity_arguments(p.oid) || ')' as name,
+             quote_ident(n.nspname) || '.' || quote_ident(p.proname) as call,
+             p.proretset as many, format_type(p.prorettype, null) as returns,
+             exists(select 1 from pg_class c where c.reltype = p.prorettype) as rowtype,
+             (select coalesce(json_agg(json_build_object(
+                'name', coalesce(p.proargnames[i], ''), 'type', format_type(p.proargtypes[i - 1], null),
+                'labels', array(select e.enumlabel::text from pg_enum e where e.enumtypid = p.proargtypes[i - 1] order by e.enumsortorder)) order by i), '[]'::json)
+              from generate_series(1, p.pronargs - p.pronargdefaults) i) as args,
+             has_schema_privilege('anon', n.oid, 'USAGE') and has_function_privilege('anon', p.oid, 'EXECUTE') as anon,
+             has_schema_privilege('authenticated', n.oid, 'USAGE') and has_function_privilege('authenticated', p.oid, 'EXECUTE') as signed
+      from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+      where p.prokind = 'f' and p.prosecdef and p.prorettype <> 'trigger'::regtype
+        and p.pronargs - p.pronargdefaults > 0 and ${scope} order by 1`)
+  ).rows;
+  const seeded = tables.filter((t) => t.pk.length && rows.b.has(t.oid));
+  const idOf = (t, kind) =>
+    t.pk.length === 1 && (kind === 'uuid' ? t.pk[0].base === 'uuid' : /^(smallint|integer|bigint)/.test(t.pk[0].base)) ? String(rows.b.get(t.oid)[t.pk[0].name]) : null;
+  // Values to try for one argument, most likely first.
+  const guesses = (arg) => {
+    const type = arg.type;
+    const stem = arg.name.toLowerCase().replace(/^(p|in|arg|v)_/, '').replace(/_?(id|uuid)$/, '');
+    const named = seeded.filter((t) => stem && [stem, stem + 's', stem + 'es', stem.replace(/y$/, 'ies')].includes(t.rel));
+    if (arg.labels.length) return [arg.labels[0]];
+    if (type === 'uuid') {
+      const person = /user|owner|uid|member|person|target|who|account|profile|^$/.test(stem);
+      return unique([
+        ...named.map((t) => idOf(t, 'uuid')),
+        ...(person || !named.length ? [worlds.b.uid] : []),
+        ...seeded.map((t) => idOf(t, 'uuid')),
+        worlds.b.uid,
+      ].filter(Boolean)).slice(0, 5);
+    }
+    if (/^(smallint|integer|bigint)/.test(type)) return unique([...named.map((t) => idOf(t, 'int')), '1'].filter(Boolean));
+    if (/^(text|character|citext)/.test(type)) return [/mail/.test(stem) ? worlds.b.email : 'sample'];
+    if (/^(numeric|real|double)/.test(type)) return ['1'];
+    if (type === 'boolean') return ['true'];
+    if (type === 'date') return ['2026-01-03'];
+    if (/^timestamp/.test(type)) return ['2026-01-03 12:00:00+00'];
+    if (type === 'json' || type === 'jsonb') return ['{}'];
+    if (/\[\]$/.test(type)) return ['{}'];
+    return null;
+  };
+  const snapshot = async () => {
+    const out = new Map();
+    for (const t of seeded) {
+      const w = where(t, rows.b.get(t.oid));
+      const row = (await db.query(`select xmin::text as x from ${t.sql} where ${w.sql}`, w.args)).rows[0];
+      const n = (await db.query(`select count(*)::int as n from ${t.sql}`)).rows[0].n;
+      out.set(t, { x: row?.x ?? null, n });
+    }
+    return out;
+  };
+  // Is this new row attached to account B, directly or through one of B's rows?
+  const tiedToB = (t, row) =>
+    t.userCols.some((c) => row[c.name] === worlds.b.uid) ||
+    t.links.some((l) => !l.toUser && rows.b.get(l.target) && String(row[l.col.name]) === String(rows.b.get(l.target)[l.refName]));
+  if (needInput.length)
+    await world(lists.map((l) => l.table), async () => {
+      const before = await snapshot();
+      for (const f of needInput) {
+        const options = f.args.map(guesses);
+        if (options.some((o) => !o)) {
+          calls.skipped.push({ name: f.name, reason: `no made-up value for a ${f.args[options.findIndex((o) => !o)].type} input` });
+          continue;
+        }
+        calls.tried.push(f.name);
+        // First guess for every input, then vary one input at a time.
+        const vectors = [options.map((o) => o[0])];
+        options.forEach((o, i) => o.slice(1).forEach((v) => vectors.length < 6 && vectors.push(options.map((x, j) => (j === i ? v : x[0])))));
+        const list = f.args.map((a, i) => `$${i + 1}::${a.type}`).join(', ');
+        const wantsData = f.many || f.rowtype || /^jsonb?$/.test(f.returns);
+        const sql = f.many ? `select count(*)::int as n from ${f.call}(${list})` : `select ${f.call}(${list}) as v`;
+        for (const [role, uid, allowed] of [['anon', null, f.anon], ['authenticated', worlds.a.uid, f.signed]]) {
+          if (!allowed) continue;
+          const effects = new Set();
+          for (const values of vectors) {
+            const attempt = async () => {
+              const reply = await db.query(sql, values);
+              await db.exec('reset role');
+              const found = [];
+              const got = reply.rows[0];
+              if (f.many && got?.n > 0) found.push(`returned ${got.n} ${got.n === 1 ? 'row' : 'rows'} when given another account’s IDs`);
+              else if (!f.many && wantsData && got?.v !== null && got?.v !== undefined && !['{}', '[]', 'null', '""'].includes(JSON.stringify(got.v)))
+                found.push(f.rowtype ? 'returned 1 row when given another account’s IDs' : 'returned data when given another account’s IDs');
+              const after = await snapshot();
+              for (const t of seeded) {
+                const [b, a] = [before.get(t), after.get(t)];
+                if (b.x !== null && a.x === null) found.push(`deleted another account’s row in ${t.name}`);
+                else if (b.x !== a.x) found.push(`changed another account’s row in ${t.name}`);
+                if (a.n > b.n) {
+                  const known = [rows.a.get(t.oid), rows.b.get(t.oid)].filter(Boolean).map((r) => t.pk.map((c) => String(r[c.name])).join('|'));
+                  const fresh = (await db.query(`select to_jsonb(x.*) as j from ${t.sql} x`)).rows.map((r) => r.j).filter((r) => !known.includes(t.pk.map((c) => String(r[c.name])).join('|')));
+                  if (fresh.some((r) => tiedToB(t, r))) found.push(`added a row tied to another account in ${t.name}`);
+                }
+              }
+              return found;
+            };
+            let out = await asRole(role, uid, attempt);
+            // Stopped only because other rows point at the target? Try again without that link check,
+            // since the same call succeeds whenever no such rows exist.
+            if (out?.failed?.code === '23503') out = await asRole(role, uid, attempt, 'set local session_replication_role = replica');
+            if (Array.isArray(out)) out.forEach((e) => effects.add(e));
+          }
+          if (effects.size) {
+            const all = [...effects];
+            acted.push({ name: f.name, who: role === 'anon' ? 'anon' : 'account', effects: all, level: all.some((e) => !e.startsWith('added')) ? 'high' : 'medium' });
+            break;
+          }
+        }
+      }
+    });
   return {
     tested: testable.map((t) => t.name),
     others: others.map((t) => t.name),
     functions,
+    calls,
+    acted,
     ownVisible,
     skipped: skipped.sort((x, y) => (x.table < y.table ? -1 : 1)),
     lists: lists.map(({ name, reach, selfJoin }) => ({ name, reach, selfJoin })),

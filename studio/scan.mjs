@@ -607,6 +607,21 @@ export async function scanProject(db, sql, { supabaseDefaults, staff = [], fromE
       });
       item.grade = grade(item.findings);
     }
+    for (const f of accounts.acted ?? []) {
+      let item = functions.find((x) => x.name === f.name);
+      if (!item) functions.push((item = { name: f.name, findings: [], grade: '' }));
+      item.findings.unshift({
+        id: 'acts_on_other_account',
+        level: f.level,
+        text:
+          `${f.who === 'anon' ? 'A signed-out visitor' : 'One signed-in account'} called this function with another account’s IDs and it ${list(f.effects)}. ` +
+          (f.level === 'high'
+            ? 'It skips row rules, so it must check that the caller owns what it is handed.'
+            : 'Fine for something like sending a message to another person. Otherwise it must check that the caller owns what it is handed.'),
+        fix: `-- Inside ${f.name}, check the caller before acting. For a row with an owner column:\n--   ... where id = the_id and user_id = (select auth.uid())\n-- or stop early:\n--   if not exists (select 1 from the_table where id = the_id and user_id = (select auth.uid())) then raise exception 'not allowed'; end if;`,
+      });
+      item.grade = grade(item.findings);
+    }
     for (const l of accounts.lists) {
       const t = entry(l.name);
       if (!t) continue;
@@ -757,6 +772,14 @@ export function scanMarkdown(r) {
       if (acc.lists.length)
         lines.push(
           'Staff-style lists found: ' + acc.lists.map((l) => l.name).join(', ') + '. People listed there can reach every account’s rows in some tables, so the test was repeated without that membership.',
+          '',
+        );
+      const tried = acc.calls?.tried.length ?? 0;
+      const untried = acc.calls?.skipped ?? [];
+      if (tried || untried.length)
+        lines.push(
+          `Functions that skip row rules and need input: ${tried} ${tried === 1 ? 'was' : 'were'} called by one account with the other account’s IDs.` +
+            (untried.length ? ' Not tried: ' + untried.map((x) => `${x.name} (${x.reason})`).join('; ') + '.' : ''),
           '',
         );
       if (acc.skipped.length)
