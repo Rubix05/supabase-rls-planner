@@ -48,11 +48,11 @@ test('Owner-only rules have no findings', async () => {
   assert.deepEqual(ids(r, 'notes'), []);
   assert.equal(r.summary.clear, 1);
 });
-test('A rule that lets every visitor write is weak', async () => {
+test('A rule that lets every visitor edit is weak', async () => {
   const r = await scan(
     make('notes') +
       `alter table public.notes enable row level security;
-       create policy w on public.notes for insert to anon with check (true);`,
+       create policy w on public.notes for update to anon using (true);`,
   );
   assert.deepEqual(ids(r, 'notes'), ['open_rule']);
   const f = table(r, 'notes').findings[0];

@@ -68,7 +68,7 @@ export function setupScan({ source, assets, download }) {
         el(
           'p',
           acc.tested.length
-            ? `Two made-up accounts were each given their own row in ${acc.tested.length} ${acc.tested.length === 1 ? 'table' : 'tables'}. One then tried to view, edit and delete the other’s rows, and a signed-out visitor tried the same. ` +
+            ? `Two made-up accounts were each given their own row in ${acc.tested.length} ${acc.tested.length === 1 ? 'table' : 'tables'}. One then tried to view, edit, delete, take over and add to the other’s rows. A signed-out visitor and a signed-in person with no rows tried the same. ` +
                 (acc.leaks.length ? 'Some rows were reached. See the tables marked Weak.' : 'Neither could reach the other account’s rows.')
             : 'No table is tied to a user account, so there was nothing to test.',
           'finding ' + (acc.leaks.length ? 'high' : 'info'),

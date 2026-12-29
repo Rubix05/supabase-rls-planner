@@ -6,12 +6,12 @@ import { users } from './engine.mjs';
 
 const quote = (name) => '"' + name.replaceAll('"', '""') + '"';
 const worlds = {
-  a: { n: 1, uid: users.owner },
-  b: { n: 2, uid: users.member },
-  c: { n: 3, uid: users.admin },
+  a: { n: 1, uid: users.owner, email: 'owner@example.invalid' },
+  b: { n: 2, uid: users.member, email: 'member@example.invalid' },
+  c: { n: 3, uid: users.admin, email: 'admin@example.invalid' },
 };
 const userColumn = /(^|_)(user|owner|member|profile|author|creator|created_by|uid)(_id)?$/i;
-const scope = `n.nspname not like 'pg\\_%' and n.nspname not in ('information_schema','auth','storage','extensions')`;
+const scope = `n.nspname not like 'pg\\_%' and n.nspname not in ('information_schema','auth','storage','extensions','cron')`;
 
 function hex12(text) {
   let h = 0n;
@@ -80,6 +80,14 @@ async function readCatalog(db) {
     const byNum = new Map(t.columns.map((c) => [c.num, c]));
     t.pk = (cons.find((c) => c.kind === 'p')?.cols ?? []).map((n) => byNum.get(n));
     t.checks = cons.filter((c) => c.kind === 'c').map((c) => ({ ...c, cols: c.cols.map((n) => byNum.get(n)) }));
+    t.unique = new Set(
+      (
+        await db.query(
+          `select unnest(indkey::int[]) as num from pg_index where indrelid = $1::oid and indisunique`,
+          [t.oid],
+        )
+      ).rows.map((r) => r.num),
+    );
     t.links = [];
     for (const fk of cons.filter((c) => c.kind === 'f'))
       fk.cols.forEach((n, i) =>
@@ -87,13 +95,38 @@ async function readCatalog(db) {
       );
   }
   const byOid = new Map(tables.map((t) => [t.oid, t]));
+  // Columns the project's own rules compare with the signed-in person.
+  const rules = (
+    await db.query(
+      `select polrelid::int as oid, coalesce(pg_get_expr(polqual, polrelid), '') || ' ' || coalesce(pg_get_expr(polwithcheck, polrelid), '') as text from pg_policy`,
+    )
+  ).rows;
+  const who = String.raw`\(*\s*(?:SELECT\s+)?\(*\s*auth\.uid\(\)(?:\s+AS\s+\w+)?\)*(?:::\w+)?`;
+  const mail = String.raw`\(*\s*(?:SELECT\s+)?\(*\s*(?:auth\.email\(\)|\(?auth\.jwt\(\)\s*->>\s*'email'(?:::text)?\)?)(?:\s+AS\s+\w+)?\)*(?:::\w+)?`;
+  const col = String.raw`\(*(?:\w+\.)?"?(\w+)"?\)*(?:::\w+)?`;
+  const grab = (text, pattern) => [...text.matchAll(new RegExp(pattern, 'gi'))].map((m) => m[1]);
+  for (const t of tables) {
+    const text = rules.filter((r) => r.oid === t.oid).map((r) => r.text).join(' ');
+    const names = new Set(t.columns.map((c) => c.name));
+    const keep = (list) => new Set(list.filter((n) => names.has(n)));
+    t.uidCols = keep([...grab(text, col + String.raw`\s*=\s*` + who), ...grab(text, who + String.raw`\s*=\s*` + col)]);
+    t.mailCols = keep([...grab(text, col + String.raw`\s*=\s*` + mail), ...grab(text, mail + String.raw`\s*=\s*` + col)]);
+    t.listCols = keep(grab(text, who + String.raw`\s*=\s*ANY\s*` + col));
+  }
   for (const t of tables) {
     for (const l of t.links)
       if (!l.toUser) l.refName = byOid.get(l.target)?.columns.find((c) => c.num === l.ref)?.name;
     const linked = new Set(t.links.map((l) => l.col.name));
+    t.userCols = t.columns.filter(
+      (c) =>
+        t.links.some((l) => l.toUser && l.col === c) ||
+        t.uidCols.has(c.name) ||
+        (c.base === 'uuid' && !linked.has(c.name) && userColumn.test(c.name)),
+    );
     t.direct =
       t.links.some((l) => l.toUser) ||
-      t.columns.some((c) => c.base === 'uuid' && !linked.has(c.name) && userColumn.test(c.name));
+      t.columns.some((c) => c.base === 'uuid' && !linked.has(c.name) && userColumn.test(c.name)) ||
+      t.uidCols.size + t.mailCols.size + t.listCols.size > 0;
   }
   return { tables, byOid };
 }
@@ -102,10 +135,11 @@ export async function checkAccounts(db) {
   const { tables, byOid } = await readCatalog(db);
   const rows = { a: new Map(), b: new Map(), c: new Map() };
   const skipped = [];
+  const emailOf = (uid) => Object.values(worlds).find((w) => w.uid === uid)?.email;
   const claims = (role, uid) =>
     role === 'anon'
       ? { role }
-      : { role, sub: uid, email: 'person@example.invalid', aud: 'authenticated', app_metadata: { role: 'member' } };
+      : { role, sub: uid, email: emailOf(uid), aud: 'authenticated', app_metadata: { role: 'member' } };
   // Inside an open transaction: act as a role, then undo everything that happened.
   let mark = 0;
   const asRole = async (role, uid, work) => {
@@ -126,14 +160,17 @@ export async function checkAccounts(db) {
   };
 
   // Build and insert one row. `run` decides who performs the insert.
-  async function fill(t, w, run, parents = rows[w]) {
-    const { uid } = worlds[w];
+  // `as` is the account the row should belong to, when that differs from the values used.
+  async function fill(t, w, run, parents = rows[w], as = w, keep = true) {
+    const { uid, email } = worlds[as];
     const values = new Map();
     const linkedCols = new Map(t.links.map((l) => [l.col.name, l]));
     for (const col of t.columns) {
       if (col.generated || col.identity === 'a') continue;
       const link = linkedCols.get(col.name);
-      if (link?.toUser) values.set(col, uid);
+      if (link?.toUser || t.uidCols.has(col.name)) values.set(col, uid);
+      else if (t.mailCols.has(col.name)) values.set(col, email);
+      else if (t.listCols.has(col.name)) values.set(col, `{${uid}}`);
       else if (link) {
         const parent = link.target === t.oid ? null : parents.get(link.target);
         if (parent) values.set(col, parent[link.refName]);
@@ -152,15 +189,15 @@ export async function checkAccounts(db) {
       const sql = cols.length
         ? `insert into ${t.sql} as x (${cols.map((c) => quote(c.name)).join(', ')}) values (${cols
             .map((c, i) => `$${i + 1}::${c.type}`)
-            .join(', ')}) returning to_jsonb(x.*) as j`
-        : `insert into ${t.sql} as x default values returning to_jsonb(x.*) as j`;
+            .join(', ')})${keep ? ' returning to_jsonb(x.*) as j' : ''}`
+        : `insert into ${t.sql} as x default values${keep ? ' returning to_jsonb(x.*) as j' : ''}`;
       const params = cols.map((c) => {
         const v = values.get(c);
         return v === null || v === undefined ? null : typeof v === 'object' ? JSON.stringify(v) : String(v);
       });
       const out = await run(sql, params);
       const e = out?.failed;
-      if (!e) return out.rows[0].j;
+      if (!e) return keep ? out.rows[0].j : {};
       if (e.code === '23514') {
         const check = t.checks.find((c) => c.name === e.constraint) ?? t.checks.find((c) => e.message.includes('"' + c.name + '"'));
         const options = check
@@ -254,19 +291,28 @@ export async function checkAccounts(db) {
     args: t.pk.map((c) => String(row[c.name])),
   });
   // What can this actor do to that row? Must be called inside an open transaction.
-  async function reach(role, uid, t, row) {
+  async function reach(role, uid, t, row, victim, own = null) {
     const acts = [];
     const w = where(t, row);
     const seen = await asRole(role, uid, () => db.query(`select 1 from ${t.sql} where ${w.sql}`, w.args));
     if (seen?.rows?.length) acts.push('view');
+    // Writing back a fixed value avoids reading the old one, which would need read access.
+    const can = (c) => !c.generated && c.identity !== 'a' && (role === 'anon' ? c.anonEdit : c.signedEdit);
+    const plainType = (c) => c.category !== 'A' && !/^json/.test(c.base);
+    const fk = new Set(t.links.map((l) => l.col));
     const col =
-      t.columns.find((c) => !c.generated && c.identity !== 'a' && !t.pk.includes(c) && (role === 'anon' ? c.anonEdit : c.signedEdit)) ??
-      t.columns.find((c) => !c.generated && c.identity !== 'a' && (role === 'anon' ? c.anonEdit : c.signedEdit));
+      t.columns.find((c) => can(c) && plainType(c) && !t.unique.has(c.num) && !fk.has(c)) ??
+      t.columns.find((c) => can(c) && plainType(c) && !t.unique.has(c.num)) ??
+      t.columns.find((c) => can(c) && plainType(c));
     if (col) {
       const stamp = async () => (await db.query(`select xmin::text as x from ${t.sql} where ${w.sql}`, w.args)).rows[0]?.x;
       const before = await stamp();
-      const set = `update ${t.sql} set ${quote(col.name)} = ${quote(col.name)}`;
-      for (const [sql, args] of [[`${set} where ${w.sql}`, w.args], [set, []]]) {
+      const value = row[col.name] === null || row[col.name] === undefined ? null : String(row[col.name]);
+      const n = t.pk.length + 1;
+      for (const [sql, args] of [
+        [`update ${t.sql} set ${quote(col.name)} = $${n}::${col.type} where ${w.sql}`, [...w.args, value]],
+        [`update ${t.sql} set ${quote(col.name)} = $1::${col.type}`, [value]],
+      ]) {
         const changed = await asRole(role, uid, async () => {
           await db.query(sql, args);
           await db.exec('reset role');
@@ -287,6 +333,45 @@ export async function checkAccounts(db) {
       if (gone === true) {
         acts.push('delete');
         break;
+      }
+    }
+    // A new row that carries the other account's links.
+    const made = await fill(t, 'c', (sql, params) => asRole(role, uid, () => db.query(sql, params)), rows[victim], victim, false).then(
+      () => true,
+      () => false,
+    );
+    if (made) acts.push('create');
+    const person = t.userCols.find((c) => !c.generated && c.signedEdit);
+    if (uid && person) {
+      const holder = async (r) =>
+        (await db.query(`select ${quote(person.name)}::text as v from ${t.sql} where ${where(t, r).sql}`, where(t, r).args)).rows[0]?.v;
+      const set = `update ${t.sql} set ${quote(person.name)} = $1::${person.type}`;
+      // Make the other account's row mine.
+      for (const [sql, args] of [[`${set} where ${where(t, row, 2).sql}`, [uid, ...w.args]], [set, [uid]]]) {
+        const taken = await asRole(role, uid, async () => {
+          await db.query(sql, args);
+          await db.exec('reset role');
+          return (await holder(row)) === uid;
+        });
+        if (taken === true) {
+          acts.push('take over');
+          break;
+        }
+      }
+      // Hand my own row to the other account.
+      if (own && !made) {
+        const target = worlds[victim].uid;
+        for (const [sql, args] of [[`${set} where ${where(t, own, 2).sql}`, [target, ...where(t, own).args]], [set, [target]]]) {
+          const moved = await asRole(role, uid, async () => {
+            await db.query(sql, args);
+            await db.exec('reset role');
+            return (await holder(own)) === target;
+          });
+          if (moved === true) {
+            acts.push('create');
+            break;
+          }
+        }
       }
     }
     return acts;
@@ -313,7 +398,7 @@ export async function checkAccounts(db) {
       const found = new Map();
       for (const t of only) {
         if (leave.includes(t)) continue;
-        const acts = await reach('authenticated', worlds.a.uid, t, rows.b.get(t.oid));
+        const acts = await reach('authenticated', worlds.a.uid, t, rows.b.get(t.oid), 'b', rows.a.get(t.oid));
         if (acts.length) found.set(t, acts);
       }
       return found;
@@ -346,24 +431,53 @@ export async function checkAccounts(db) {
   });
   const leaks = [];
   const plain = lists.length ? await crossing(lists.map((l) => l.table)) : first;
-  for (const [t, acts] of plain) leaks.push({ table: t.name, who: 'account', acts });
+  const others = tables.filter((t) => !owned.has(t) && t.pk.length && rows.b.has(t.oid));
+  const functions = [];
   await world([], async () => {
-    for (const t of testable) {
-      const acts = await reach('anon', null, t, rows.a.get(t.oid));
-      if (acts.length) leaks.push({ table: t.name, who: 'anon', acts });
+    // Every filled table: a signed-out visitor, then a signed-in person who has no rows anywhere.
+    for (const t of [...testable, ...others].sort((x, y) => (x.name < y.name ? -1 : 1))) {
+      const tied = owned.has(t);
+      const anon = await reach('anon', null, t, rows.a.get(t.oid), 'a');
+      const anyone = (await reach('authenticated', worlds.c.uid, t, rows.a.get(t.oid), 'a')).filter((a) => !anon.includes(a));
+      const account = (plain.get(t) ?? []).filter((a) => !anon.includes(a) && !anyone.includes(a));
+      if (anon.length) leaks.push({ table: t.name, who: 'anon', acts: anon, tied });
+      if (anyone.length) leaks.push({ table: t.name, who: 'anyone', acts: anyone, tied });
+      if (account.length) leaks.push({ table: t.name, who: 'account', acts: account, tied });
     }
     // Can a signed-in person with no special standing add themselves to a staff list?
     for (const l of lists) {
       try {
-        await fill(l.table, 'c', (sql, params) => asRole('authenticated', worlds.c.uid, () => db.query(sql, params)), rows.a);
+        await fill(l.table, 'c', (sql, params) => asRole('authenticated', worlds.c.uid, () => db.query(sql, params)), rows.a, 'c', false);
         l.selfJoin = true;
       } catch {
         l.selfJoin = false;
       }
     }
+    // Functions that skip row rules and return rows without needing any input: call them as a stranger.
+    const callable = (
+      await db.query(`
+        select n.nspname || '.' || p.proname || '(' || pg_get_function_identity_arguments(p.oid) || ')' as name,
+               quote_ident(n.nspname) || '.' || quote_ident(p.proname) as call,
+               (select c.oid::int from pg_class c where c.reltype = p.prorettype) as returns,
+               has_schema_privilege('anon', n.oid, 'USAGE') and has_function_privilege('anon', p.oid, 'EXECUTE') as anon,
+               has_schema_privilege('authenticated', n.oid, 'USAGE') and has_function_privilege('authenticated', p.oid, 'EXECUTE') as signed
+        from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+        where p.prokind = 'f' and p.prosecdef and p.proretset and p.pronargs - p.pronargdefaults = 0 and ${scope} order by 1`)
+    ).rows;
+    for (const f of callable)
+      for (const [role, uid, allowed] of [['anon', null, f.anon], ['authenticated', worlds.c.uid, f.signed]]) {
+        if (!allowed) continue;
+        const out = await asRole(role, uid, () => db.query(`select count(*)::int as n from ${f.call}()`));
+        if (out?.rows?.[0]?.n > 0) {
+          functions.push({ name: f.name, who: role === 'anon' ? 'anon' : 'anyone', rows: out.rows[0].n, tied: owned.has(byOid.get(f.returns)) });
+          break;
+        }
+      }
   });
   return {
     tested: testable.map((t) => t.name),
+    others: others.map((t) => t.name),
+    functions,
     ownVisible,
     skipped: skipped.sort((x, y) => (x.table < y.table ? -1 : 1)),
     lists: lists.map(({ name, reach, selfJoin }) => ({ name, reach, selfJoin })),

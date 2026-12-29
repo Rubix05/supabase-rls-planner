@@ -28,6 +28,21 @@ const platform = `
  create function storage.extension(name text) returns text language sql immutable as $$
    select reverse(split_part(reverse(name), '.', 1)) $$;
  create publication supabase_realtime;
+ do $$ declare r text; begin
+   foreach r in array array['postgres','authenticator','supabase_admin','supabase_auth_admin','supabase_storage_admin','dashboard_user'] loop
+     if not exists (select 1 from pg_roles where rolname = r) then execute format('create role %I nologin', r); end if;
+   end loop; end $$;
+ alter table auth.users add column raw_user_meta_data jsonb default '{}', add column created_at timestamptz default now(),
+   add column updated_at timestamptz default now(), add column phone text, add column email_confirmed_at timestamptz,
+   add column last_sign_in_at timestamptz, add column role text, add column aud text, add column is_anonymous boolean default false;
+ create function extensions.uuid_generate_v4() returns uuid language sql as 'select gen_random_uuid()';
+ create function extensions.moddatetime() returns trigger language plpgsql as 'begin return new; end';
+ create domain extensions.citext as text;
+ create schema cron;
+ create function cron.schedule(text, text, text) returns bigint language sql as 'select 1::bigint';
+ create function cron.schedule(text, text) returns bigint language sql as 'select 1::bigint';
+ create function cron.unschedule(text) returns boolean language sql as 'select true';
+ alter table auth.users enable row level security;
 `;
 // Supabase has granted new tables in public to these roles by default, so a project that
 // never mentions grants is still reachable. Rules (RLS) are then the only protection.
@@ -56,16 +71,16 @@ export async function scanProject(db, sql, { supabaseDefaults = true, staff = []
   const text = sql.replace(/create\s+extension\b[^;]*;/gi, () => (extensions++, ''));
   let stage = 'Prepare the local database';
   try {
-    await db.exec(boot + platform + (supabaseDefaults ? defaults : ''));
+    await db.exec(boot + platform + (supabaseDefaults ? defaults : '') + ' set search_path = "$user", public, extensions;');
     stage = 'Load the project SQL';
     await db.exec(text);
     stage = 'Read the tables';
     const found = (
       await db.query(`
-        select c.oid::int as oid, n.nspname || '.' || c.relname as name, c.relrowsecurity as rls
+        select c.oid::int as oid, n.oid::int as nsp, n.nspname || '.' || c.relname as name, c.relrowsecurity as rls
         from pg_class c join pg_namespace n on n.oid = c.relnamespace
         where c.relkind in ('r','p') and n.nspname not like 'pg\\_%'
-          and n.nspname not in ('information_schema','auth','storage','extensions')
+          and n.nspname not in ('information_schema','auth','storage','extensions','cron')
         order by 2`)
     ).rows;
     const claimsFor = (role) =>
@@ -137,7 +152,8 @@ export async function scanProject(db, sql, { supabaseDefaults = true, staff = []
             [role, t.oid],
           )
         ).rows[0];
-        grants[role] = Object.keys(verbs).filter((k) => row[k]);
+        const inside = (await db.query(`select has_schema_privilege($1, $2::oid, 'USAGE') as ok`, [role, t.nsp])).rows[0].ok;
+        grants[role] = inside ? Object.keys(verbs).filter((k) => row[k]) : [];
       }
       const policies = (
         await db.query(
@@ -194,7 +210,8 @@ export async function scanProject(db, sql, { supabaseDefaults = true, staff = []
         }
         if (wide.length) {
           const acts = unique(wide.map((w) => w.cmd));
-          const writes = acts.some((a) => a !== 'SELECT');
+          const writes = acts.some((a) => a === 'UPDATE' || a === 'DELETE');
+          const adds = acts.includes('INSERT');
           const soft = acts.some(narrowed);
           findings.push({
             id: 'open_rule',
@@ -202,7 +219,11 @@ export async function scanProject(db, sql, { supabaseDefaults = true, staff = []
             level: writes && !soft ? 'high' : 'medium',
             text:
               `Rule "${p.name}" lets ${people(unique(wide.map((w) => w.role)))} ${list(acts.map((a) => verbs[a]))} every row.` +
-              (writes ? '' : ' Fine only if this table is meant to be public to them.') +
+              (writes
+                ? ''
+                : adds
+                  ? ' Fine for something like a contact form, but they can fill it with anything.'
+                  : ' Fine only if this table is meant to be public to them.') +
               (soft ? ' Another restrictive rule may narrow this.' : ''),
           });
         }
@@ -233,16 +254,6 @@ export async function scanProject(db, sql, { supabaseDefaults = true, staff = []
             level: 'high',
             text: `Rule "${p.name}" trusts profile data that people can edit themselves (user metadata). Anyone could set it and pass the rule. Use app metadata or a table only staff can change.`,
           });
-      const readable = findings.some(
-        (f) => (f.id === 'rls_off' && f.level === 'high') || (f.id === 'open_rule' && / view/.test(f.text)),
-      );
-      const secrets = columns.filter((c) => sensitive.test(c.name)).map((c) => c.name);
-      if (readable && secrets.length && roles.some((r) => grants[r].includes('SELECT')))
-        findings.push({
-          id: 'sensitive_open',
-          level: 'high',
-          text: `This table is readable as described above and has columns that look sensitive: ${list(secrets)}.`,
-        });
       const guarded = (
         await db.query(
           `select exists(select 1 from pg_trigger where tgrelid = $1::oid and not tgisinternal and (tgtype & 16) > 0) as yes`,
@@ -276,19 +287,21 @@ export async function scanProject(db, sql, { supabaseDefaults = true, staff = []
         })),
         findings,
         grade: grade(findings),
+        secrets: columns.filter((c) => sensitive.test(c.name)).map((c) => c.name),
+        readers: roles.filter((r) => grants[r].includes('SELECT')),
       });
     }
-    const mine = `n.nspname not like 'pg\\_%' and n.nspname not in ('information_schema','auth','storage','extensions')`;
+    const mine = `n.nspname not like 'pg\\_%' and n.nspname not in ('information_schema','auth','storage','extensions','cron')`;
     stage = 'Check the functions';
     const procs = (
       await db.query(`
         select n.nspname || '.' || p.proname || '(' || pg_get_function_identity_arguments(p.oid) || ')' as name,
                p.prosecdef as definer, p.prorettype = 'trigger'::regtype as trig,
                exists(select 1 from unnest(coalesce(p.proconfig, '{}')) c where c like 'search_path=%') as pinned,
-               has_function_privilege('anon', p.oid, 'EXECUTE') as anon,
-               has_function_privilege('authenticated', p.oid, 'EXECUTE') as signed
+               has_schema_privilege('anon', n.oid, 'USAGE') and has_function_privilege('anon', p.oid, 'EXECUTE') as anon,
+               has_schema_privilege('authenticated', n.oid, 'USAGE') and has_function_privilege('authenticated', p.oid, 'EXECUTE') as signed
         from pg_proc p join pg_namespace n on n.oid = p.pronamespace
-        where p.prokind = 'f' and ${mine} order by 1`)
+        where p.prokind in ('f','p') and ${mine} order by 1`)
     ).rows;
     const functions = [];
     for (const f of procs.filter((x) => x.definer)) {
@@ -316,13 +329,21 @@ export async function scanProject(db, sql, { supabaseDefaults = true, staff = []
     stage = 'Check the views';
     const rels = (
       await db.query(`
+        with recursive deps(view, rel) as (
+          select r.ev_class, d.refobjid from pg_rewrite r
+            join pg_depend d on d.objid = r.oid and d.classid = 'pg_rewrite'::regclass and d.refclassid = 'pg_class'::regclass
+            where d.refobjid <> r.ev_class
+          union
+          select deps.view, d.refobjid from deps join pg_rewrite r on r.ev_class = deps.rel
+            join pg_depend d on d.objid = r.oid and d.classid = 'pg_rewrite'::regclass and d.refclassid = 'pg_class'::regclass
+            where d.refobjid <> r.ev_class
+        )
         select c.oid::int as oid, n.nspname || '.' || c.relname as name, c.relkind::text as kind,
                coalesce(c.reloptions::text, '') ~* 'security_invoker=(true|on|1|yes)' as invoker,
-               has_table_privilege('anon', c.oid, 'SELECT') as anon,
-               has_table_privilege('authenticated', c.oid, 'SELECT') as signed,
-               exists(select 1 from pg_rewrite r join pg_depend d on d.objid = r.oid and d.classid = 'pg_rewrite'::regclass
-                      join pg_class b on b.oid = d.refobjid and d.refclassid = 'pg_class'::regclass
-                      where r.ev_class = c.oid and b.oid <> c.oid and b.relkind in ('r','p') and b.relrowsecurity) as protected
+               has_schema_privilege('anon', n.oid, 'USAGE') and has_table_privilege('anon', c.oid, 'SELECT') as anon,
+               has_schema_privilege('authenticated', n.oid, 'USAGE') and has_table_privilege('authenticated', c.oid, 'SELECT') as signed,
+               exists(select 1 from deps join pg_class b on b.oid = deps.rel
+                      where deps.view = c.oid and b.relkind in ('r','p') and b.relrowsecurity) as protected
         from pg_class c join pg_namespace n on n.oid = c.relnamespace
         where c.relkind in ('v','m') and ${mine} order by 2`)
     ).rows;
@@ -360,7 +381,11 @@ export async function scanProject(db, sql, { supabaseDefaults = true, staff = []
         'insert into storage.buckets (id, name) values ($1, $1) on conflict (id) do nothing',
         [id],
       );
-    const buckets = (await db.query('select id, public from storage.buckets order by id')).rows;
+    let buckets = (await db.query('select id, public from storage.buckets order by id')).rows;
+    if (!buckets.length && filePolicies.length) {
+      await db.query(`insert into storage.buckets (id, name) values ('any-bucket', 'any-bucket')`);
+      buckets = [{ id: 'any-bucket', public: false, label: '(any bucket)' }];
+    }
     const fileId = '10000000-0000-4000-8000-000000000020';
     const storage = [];
     for (const b of buckets) {
@@ -422,10 +447,10 @@ export async function scanProject(db, sql, { supabaseDefaults = true, staff = []
       if (b.public)
         findings.push({
           id: 'public_bucket',
-          level: 'info',
-          text: 'Public bucket. Anyone with a file’s link can open it, whatever the rules say.',
+          level: 'medium',
+          text: 'Public bucket. Anyone with a file’s link can open it, whatever the rules say. Fine for things like logos, not for private files.',
         });
-      storage.push({ name: b.id, findings, grade: grade(findings) });
+      storage.push({ name: b.label ?? b.id, findings, grade: grade(findings) });
     }
     for (const p of filePolicies)
       if (profileData.test((p.using || '') + ' ' + (p.check || '')))
@@ -449,20 +474,48 @@ export async function scanProject(db, sql, { supabaseDefaults = true, staff = []
       accounts = { tested: [], skipped: [], lists: [], leaks: [], error: (e.message || 'failed').split('\n')[0] };
     }
     const entry = (name) => tables.find((t) => t.name === name);
+    const subject = { anon: 'Signed-out visitors', anyone: 'Any signed-in person', account: 'One signed-in account' };
     for (const leak of accounts.leaks) {
       const t = entry(leak.table);
       if (!t || !t.rls) continue;
       const known = t.findings.filter((f) => f.id === 'open_rule').flatMap((f) => f.acts);
+      // An edit rule with an open check already explains handing a row to someone else.
+      if (t.findings.some((f) => f.id === 'open_check')) known.push('create');
       const acts = leak.acts.filter((a) => !known.includes(a));
       if (!acts.length) continue;
-      t.findings.push({
-        id: 'cross_account',
-        level: 'high',
-        text:
-          leak.who === 'anon'
-            ? `Signed-out visitors can ${list(acts)} rows that belong to an account. A made-up account was given a row here and a visitor reached it.`
-            : `One signed-in account can ${list(acts)} rows that belong to another account. Two made-up accounts were each given a row here, and the first reached the second’s.`,
+      const hard = acts.filter((a) => a !== 'create');
+      const tail = ' Found by giving made-up accounts a row here and trying it.';
+      t.findings.push(
+        leak.tied
+          ? {
+              id: 'cross_account',
+              level: 'high',
+              acts,
+              text:
+                `${subject[leak.who]} can ${list(acts)} rows that belong to ${leak.who === 'anon' ? 'an account' : leak.who === 'anyone' ? 'someone else’s account' : 'another account'}.` +
+                tail,
+            }
+          : {
+              id: 'open_table',
+              level: hard.includes('edit') || hard.includes('delete') ? 'high' : 'medium',
+              acts,
+              text:
+                (hard.length ? `${subject[leak.who]} can ${list(hard)} every row here.` : '') +
+                (acts.includes('create') ? `${hard.length ? ' They can also add rows.' : subject[leak.who] + ' can add rows here.'}` : '') +
+                (hard.includes('edit') || hard.includes('delete') ? '' : ' Fine only if this table is meant to be open to them.') +
+                ' Found by filling the table with made-up rows and trying it.',
+            },
+      );
+    }
+    for (const f of accounts.functions ?? []) {
+      let item = functions.find((x) => x.name === f.name);
+      if (!item) functions.push((item = { name: f.name, findings: [], grade: '' }));
+      item.findings.unshift({
+        id: 'returns_rows',
+        level: f.tied || f.who === 'anon' ? 'high' : 'medium',
+        text: `${f.who === 'anon' ? 'A signed-out visitor' : 'A signed-in person with no data of their own'} ran this function and got ${f.rows} made-up ${f.rows === 1 ? 'row' : 'rows'} back. It skips row rules, so it must filter by who is calling.`,
       });
+      item.grade = grade(item.findings);
     }
     for (const l of accounts.lists) {
       const t = entry(l.name);
@@ -475,7 +528,9 @@ export async function scanProject(db, sql, { supabaseDefaults = true, staff = []
         level: confirmed ? 'info' : 'medium',
         text:
           `Anyone listed in this table can ${Object.entries(by)
-            .map(([a, names]) => `${a} every account’s rows in ${list(names)}`)
+            .map(([a, names]) =>
+              a === 'create' ? `add rows to any account in ${list(names)}` : `${a} every account’s rows in ${list(names)}`,
+            )
             .join('; ')}. ` +
           (confirmed
             ? 'You marked this as a staff list.'
@@ -488,7 +543,20 @@ export async function scanProject(db, sql, { supabaseDefaults = true, staff = []
           text: 'Any signed-in person can add themselves to this table, and people listed here get the wide access described above.',
         });
     }
-    for (const t of tables) t.grade = grade(t.findings);
+    for (const t of tables) {
+      const readable = t.findings.some(
+        (f) => (f.id === 'rls_off' && f.level === 'high') || (f.acts ?? []).includes('view'),
+      );
+      if (readable && t.secrets.length && t.readers.length)
+        t.findings.push({
+          id: 'sensitive_open',
+          level: 'high',
+          text: `This table is readable as described above and has columns that look sensitive: ${list(t.secrets)}.`,
+        });
+      delete t.secrets;
+      delete t.readers;
+      t.grade = grade(t.findings);
+    }
     const count = (g) => tables.filter((t) => t.grade === g).length;
     const others = [...functions, ...views, ...storage];
     return {
@@ -577,7 +645,7 @@ export function scanMarkdown(r) {
     else {
       lines.push(
         acc.tested.length
-          ? `Two made-up accounts were each given their own row in ${plural(acc.tested.length, 'table')}. One account then tried to view, edit and delete the other’s rows, and a signed-out visitor tried the same. ` +
+          ? `Two made-up accounts were each given their own row in ${plural(acc.tested.length, 'table')}. One account then tried to view, edit, delete, take over and add to the other’s rows. A signed-out visitor and a signed-in person with no rows tried the same on every filled table. ` +
               (acc.leaks.length
                 ? 'Some rows were reached. See the tables marked Weak above.'
                 : 'Neither could reach the other account’s rows.') +
@@ -608,7 +676,7 @@ export function scanMarkdown(r) {
     '',
     'Tables: settings, permissions, rules open to everyone, rules that trust editable profile data, sensitive-looking columns and self-promotion. Functions: who can run the ones that skip row rules, and their search path. The code inside a function is not judged. Views: whether they skip row rules. File storage: a signed-out visitor and a signed-in stranger try to reach one fictional file in each bucket.',
     '',
-    'Not covered: creating rows inside another account, rules that depend on values the made-up rows do not have, sign-in settings, keys and app code.',
+    'Not covered: rules that depend on values the made-up rows do not have, access granted by sign-in claims, functions that need input, sign-in settings, keys and app code.',
     '',
     'Local PostgreSQL simulation. "No problems found" means these checks passed. It does not mean the app is secure.',
     '',
