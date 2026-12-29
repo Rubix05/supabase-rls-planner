@@ -137,10 +137,14 @@ export async function checkAccounts(db) {
   const rows = { a: new Map(), b: new Map(), c: new Map() };
   const skipped = [];
   const emailOf = (uid) => Object.values(worlds).find((w) => w.uid === uid)?.email;
-  const claims = (role, uid) =>
-    role === 'anon'
-      ? { role }
-      : { role, sub: uid, email: emailOf(uid), aud: 'authenticated', app_metadata: { role: 'member' } };
+  // Extra sign-in claims for account A while a claim is being explored.
+  let extra = null;
+  const claims = (role, uid) => {
+    if (role === 'anon') return { role };
+    const base = { role, sub: uid, email: emailOf(uid), aud: 'authenticated', app_metadata: { role: 'member' } };
+    if (!extra || uid !== worlds.a.uid) return base;
+    return extra.parent ? { ...base, [extra.parent]: { ...(base[extra.parent] ?? {}), [extra.key]: extra.value } } : { ...base, [extra.key]: extra.value };
+  };
   // Inside an open transaction: act as a role, then undo everything that happened.
   let mark = 0;
   const asRole = async (role, uid, work, pre = '') => {
@@ -594,12 +598,47 @@ export async function checkAccounts(db) {
         }
       }
     });
+  // Access granted by a sign-in claim. Read which claims the rules and functions look for,
+  // give account A each one in turn, and see what it can then reach beyond an ordinary account.
+  const sources = [
+    ...(await db.query(`select coalesce(pg_get_expr(polqual, polrelid), '') || ' ' || coalesce(pg_get_expr(polwithcheck, polrelid), '') as text from pg_policy`)).rows,
+    ...(await db.query(`select p.prosrc as text from pg_proc p join pg_namespace n on n.oid = p.pronamespace where p.prokind in ('f','p') and ${scope}`)).rows,
+  ].map((r) => r.text).join('\n');
+  const token = String.raw`(?:auth\.jwt\(\)|current_setting\(\s*'request\.jwt\.claims'[^)]*\)(?:\s*::\s*jsonb?)?)`;
+  const path = String.raw`\s*\)*\s*(?:->\s*'(\w+)'(?:::text)?\s*\)*\s*)?->>\s*'(\w+)'(?:::text)?\s*\)*\s*`;
+  const wanted = new Map();
+  const note = (parent, key, value) => {
+    if (!parent && key === 'role' && ['anon', 'authenticated', 'service_role'].includes(String(value))) return;
+    if (!parent && ['sub', 'email', 'aud', 'exp', 'iat', 'session_id', 'phone'].includes(key)) return;
+    if (parent && !['app_metadata', 'user_metadata'].includes(parent)) return;
+    const name = `${parent ? parent + '.' : ''}${key} = ${value}`;
+    if (wanted.size < 6) wanted.set(name, { claim: name, parent: parent || null, key, value });
+  };
+  for (const m of sources.matchAll(new RegExp(token + path + String.raw`(?:=|<>|!=|IN\s*\(|=\s*ANY\s*\(\s*\(?\s*ARRAY\s*\[)\s*\(?\s*'([^']+)'`, 'gi'))) note(m[1], m[2], m[3]);
+  for (const m of sources.matchAll(new RegExp(token + path + String.raw`::\s*bool`, 'gi'))) note(m[1], m[2], true);
+  const claimsFound = [];
+  for (const c of wanted.values()) {
+    extra = c;
+    let opened;
+    try {
+      opened = await crossing(lists.map((l) => l.table));
+    } finally {
+      extra = null;
+    }
+    const reachOut = [];
+    for (const [t, acts] of opened) {
+      const more = acts.filter((a) => !(plain.get(t) ?? []).includes(a));
+      if (more.length) reachOut.push({ table: t.name, acts: more });
+    }
+    if (reachOut.length) claimsFound.push({ claim: c.claim, parent: c.parent, reach: reachOut });
+  }
   return {
     tested: testable.map((t) => t.name),
     others: others.map((t) => t.name),
     functions,
     calls,
     acted,
+    claims: claimsFound,
     ownVisible,
     skipped: skipped.sort((x, y) => (x.table < y.table ? -1 : 1)),
     lists: lists.map(({ name, reach, selfJoin }) => ({ name, reach, selfJoin })),

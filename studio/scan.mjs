@@ -622,6 +622,17 @@ export async function scanProject(db, sql, { supabaseDefaults, staff = [], fromE
       });
       item.grade = grade(item.findings);
     }
+    for (const c of (accounts.claims ?? []).filter((x) => x.parent === 'user_metadata'))
+      for (const r of c.reach) {
+        const t = entry(r.table);
+        if (!t) continue;
+        t.findings.push({
+          id: 'profile_claim_works',
+          level: 'high',
+          text: `Tried it: an account that sets ${c.claim} on its own profile can then ${list(r.acts)} every account’s rows here. People can edit that data themselves.`,
+          fix: `-- Read the claim from app_metadata in place of user_metadata. Only your server can change app_metadata.`,
+        });
+      }
     for (const l of accounts.lists) {
       const t = entry(l.name);
       if (!t) continue;
@@ -774,6 +785,19 @@ export function scanMarkdown(r) {
           'Staff-style lists found: ' + acc.lists.map((l) => l.name).join(', ') + '. People listed there can reach every account’s rows in some tables, so the test was repeated without that membership.',
           '',
         );
+      for (const c of acc.claims ?? []) {
+        const by = {};
+        for (const r of c.reach) for (const act of r.acts) (by[act] ??= []).push(r.table);
+        lines.push(
+          `Sign-in claim ${c.claim}: an account carrying it can ${Object.entries(by).map(([act, names]) => `${act === 'create' ? 'add rows to any account in' : act + ' every account’s rows in'} ${list(names)}`).join('; ')}. ` +
+            (c.parent === 'user_metadata'
+              ? 'People can set this themselves. See the tables marked Weak.'
+              : c.parent === 'app_metadata'
+                ? 'Only your server can set app_metadata, so this is fine if you give it to the right people on purpose.'
+                : 'A claim like this is added by your own sign-in code. Make sure only that code can set it.'),
+          '',
+        );
+      }
       const tried = acc.calls?.tried.length ?? 0;
       const untried = acc.calls?.skipped ?? [];
       if (tried || untried.length)

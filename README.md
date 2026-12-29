@@ -1,4 +1,4 @@
-# Supabase RLS Planner 4.4
+# Supabase RLS Planner 4.5
 
 **Plan who can view, create, edit, or delete data in your Supabase app. Test row-level security (RLS) policies offline with fictional users.**
 
@@ -133,7 +133,9 @@ A staff-style list is reported as **Review**, with the tables its members can vi
 
 The report also gives a control: in how many tables an ordinary account could view its own row. If that number is low, "blocked" means less, because the rules may be blocking everyone.
 
-Limits of this test. Made-up rows use simple values, so a rule that depends on a particular value, such as `is_public = true`, is tested only with the value the row happened to get. Columns are filled by type and by the allowed values named in a check; a table whose checks cannot be met is listed as not tested, with the reason. Triggers are paused while rows are made up. A column counts as "the user" when it links to `auth.users`, is a UUID named like `user_id` or `owner_id`, or is compared with `auth.uid()` or the signed-in email in one of the table's own rules. Access granted by a sign-in claim instead of a table is not explored, because every account gets ordinary claims. A blocked write that failed for another reason, such as a link to other rows, is counted as blocked.
+**Access granted by a sign-in claim** (new in 4.5). Some apps mark admins inside the sign-in token and not in a table. The planner reads which claims the rules and functions look for, such as `app_metadata.role = admin`, gives one made-up account each claim in turn, and reports what that account can then reach. A claim under `app_metadata` or a custom claim is a note, since only your server sets those: check that the right people get it. A claim under `user_metadata` is **Weak** with proof, because people can edit that data themselves.
+
+Limits of this test. Made-up rows use simple values, so a rule that depends on a particular value, such as `is_public = true`, is tested only with the value the row happened to get. Columns are filled by type and by the allowed values named in a check; a table whose checks cannot be met is listed as not tested, with the reason. Triggers are paused while rows are made up. A column counts as "the user" when it links to `auth.users`, is a UUID named like `user_id` or `owner_id`, or is compared with `auth.uid()` or the signed-in email in one of the table's own rules. Claims are found by reading the rules and functions, so one written in an unusual way can be missed. A blocked write that failed for another reason, such as a link to other rows, is counted as blocked.
 
 ### What 3.7 fixed
 
