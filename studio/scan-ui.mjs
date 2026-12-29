@@ -9,6 +9,25 @@ const el = (tag, text = '', cls = '') => {
   n.className = cls;
   return n;
 };
+// Run one project scan in a throwaway worker and database.
+export function scanInWorker({ source, assets }, scan) {
+  return new Promise((resolve, reject) => {
+    if (!window.Worker || !window.DecompressionStream || !window.WebAssembly)
+      return reject(Error('Open this file in a recent desktop browser with WebAssembly support.'));
+    const url = URL.createObjectURL(new Blob([source], { type: 'text/javascript' }));
+    const worker = new Worker(url);
+    setTimeout(() => URL.revokeObjectURL(url), 15000);
+    const stop = (fn, value) => {
+      clearTimeout(timer);
+      worker.terminate();
+      fn(value);
+    };
+    const timer = setTimeout(() => stop(reject, Error('The check exceeded 60 seconds.')), 60000);
+    worker.onerror = (e) => stop(reject, Error(e.message || 'The local database could not start.'));
+    worker.onmessage = ({ data }) => (data.error ? stop(reject, Error(data.error)) : stop(resolve, data.scan));
+    worker.postMessage({ assets, scan });
+  });
+}
 export function setupScan({ source, assets, download }) {
   let worker = null,
     timer,

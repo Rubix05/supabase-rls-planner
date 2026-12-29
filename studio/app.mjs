@@ -3,6 +3,7 @@ import { readGuide, compareGuide } from './guided-model.mjs';
 import { review, markdown, mergeSql } from './review.mjs';
 import { setupScan } from './scan-ui.mjs';
 import { setupApp } from './app-ui.mjs';
+import { setupAll } from './all-ui.mjs';
 const historyItems = [];
 let baseline = null,
   editingBefore = false,
@@ -584,3 +585,4 @@ document.addEventListener('keydown', (e) => {
 preset();
 setupScan({ source, assets, download });
 setupApp({ download });
+setupAll({ source, assets, download });

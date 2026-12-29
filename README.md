@@ -1,8 +1,8 @@
-# Supabase RLS Planner 4.1
+# Supabase RLS Planner 4.2
 
 **Plan who can view, create, edit, or delete data in your Supabase app. Test row-level security (RLS) policies offline with fictional users.**
 
-**[Get the offline app](dist/supabase-rls-planner.html)** · [Try a one-minute example](#try-it-without-writing-code) · [Check a whole project](#check-a-whole-project) · [Check app files](#check-app-files) · [Check a live app](#check-a-live-app) · [Test your own rules](#developer-mode)
+**[Get the offline app](dist/supabase-rls-planner.html)** · [One scorecard](#one-scorecard) · [Try a one-minute example](#try-it-without-writing-code) · [Check a whole project](#check-a-whole-project) · [Check app files](#check-app-files) · [Check a live app](#check-a-live-app) · [Test your own rules](#developer-mode)
 
 On GitHub, open the offline app link above and choose **Download raw file**. Open the downloaded HTML in a desktop browser. No account or installation required.
 
@@ -30,6 +30,32 @@ The owner is the person the item belongs to. Create means creating another item 
 4. Inspect any differences and unknowns. Use **Copy follow-up for my builder** to ask for supporting evidence. A builder can misunderstand the project. Even 16 matches cannot establish that your live app enforces the plan.
 
 **Copy my rules** gives you plain text to share. **Save plan** downloads your choices and item name to a file you can reopen with **Open plan**. **Save summary** downloads the current results separately. Unsaved work disappears when the tab closes. A guided plan contains no database code. Share the plan file with a developer to use those same 16 choices in a local test. It contains the item label, so keep it generic.
+
+## One scorecard
+
+New in 4.2. One step checks a whole project folder and gives each area its own result.
+
+**In the app:** select **Developer mode**, then **Check everything**, then **Choose project folder**.
+
+**From a terminal:**
+
+```sh
+npm run --silent all -- path/to/your-project
+npm run --silent all -- path/to/your-project --staff public.staff --site https://your-site.example --online
+```
+
+| Area | What is checked |
+| --- | --- |
+| Database: tables and rules | Everything in [Check a whole project](#check-a-whole-project), read from `supabase/migrations` |
+| Database: functions, views and file storage | The same check's other sections |
+| Secret keys | Keys in the files and, from the terminal, in earlier versions |
+| Sign-in settings | `supabase/config.toml` |
+| Website safety headers | Hosting files, or the live site when you pass `--site` |
+| Add-on packages | Only with `--online` |
+
+The overall result is the worst result among the areas that were checked. An area that could not be checked says **Not checked** and why. That is not a pass. The saved report holds the scorecard, then the full report for each part, with fixes. The command exits with 1 when any area is Weak.
+
+[A made-up project](examples/project) with planted mistakes is included to try: `npm run --silent all -- examples/project`. See the [tests](studio/scorecard.test.mjs).
 
 ## Check a whole project
 
@@ -274,7 +300,7 @@ npm run check
 npm run check -- examples/tasks.json examples/tasks.sql
 npm run --silent review
 npm run --silent scan -- examples/project-check.sql   # exits with 1: the example has planted mistakes
-npm run --silent app -- .
+npm run --silent all -- examples/project   # exits with 1: the example has planted mistakes
 npm run --silent app -- . --online   # uses the network: looks up package names and versions
 npm run --silent scan -- examples/live-export.sql   # exits with 1: a made-up live export with planted mistakes
 npm run --silent site -- https://example.com   # uses the network: two page requests

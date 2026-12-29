@@ -1,6 +1,6 @@
 {
   "name": "supabase-rls-planner",
-  "version": "4.1.0",
+  "version": "4.2.0",
   "private": true,
   "description": "Plan who can view, create, edit, or delete data in your Supabase app. Test row-level security (RLS) policies offline with fictional users.",
   "type": "module",
@@ -12,11 +12,12 @@
     "test:harness": "node tests/self-test.mjs",
     "build": "node studio/build.mjs",
     "check": "node studio/check.mjs",
-    "test:studio": "node --test studio/engine.test.mjs studio/review.test.mjs studio/guided.test.mjs studio/broad-writes.test.mjs studio/scan.test.mjs studio/accounts.test.mjs studio/hard-cases.test.mjs studio/appcheck.test.mjs studio/level3.test.mjs studio/export.test.mjs studio/site.test.mjs studio/fixes.test.mjs",
+    "test:studio": "node --test studio/engine.test.mjs studio/review.test.mjs studio/guided.test.mjs studio/broad-writes.test.mjs studio/scan.test.mjs studio/accounts.test.mjs studio/hard-cases.test.mjs studio/appcheck.test.mjs studio/level3.test.mjs studio/export.test.mjs studio/site.test.mjs studio/fixes.test.mjs studio/scorecard.test.mjs",
     "review": "node studio/batch.mjs",
     "scan": "node studio/scan-cli.mjs",
     "app": "node studio/app-cli.mjs",
-    "site": "node studio/site-cli.mjs"
+    "site": "node studio/site-cli.mjs",
+    "all": "node studio/all-cli.mjs"
   },
   "dependencies": {
     "@electric-sql/pglite": "0.6.4"

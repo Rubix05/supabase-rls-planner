@@ -1,0 +1,12 @@
+# Made-up settings for trying the planner. Several are loose on purpose.
+[api]
+schemas = ["public", "graphql_public"]
+
+[auth]
+site_url = "https://portal.example.test"
+minimum_password_length = 6
+enable_anonymous_sign_ins = false
+
+[auth.email]
+enable_confirmations = false
+otp_expiry = 3600

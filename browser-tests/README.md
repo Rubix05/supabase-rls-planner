@@ -9,6 +9,7 @@ python browser-tests/guided.py
 python browser-tests/flows.py
 python browser-tests/scan.py
 python browser-tests/app.py
+python browser-tests/all.py
 ```
 
 The guided test checks example cancellation, matching and differing plans, unknown and stale replies, summary downloads, saved plans, narrow screens and mode switching. It uses simulated replies and checks for network requests.

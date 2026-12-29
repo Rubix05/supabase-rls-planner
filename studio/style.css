@@ -650,3 +650,4 @@ footer button {
 .scanLabel{display:block;margin:10px 0 4px;font-size:14px}#scanStaff{width:100%;margin-bottom:10px}
 #appDialog{width:min(760px,94vw)}#appStatus{font-weight:600;margin:14px 0 8px}
 .fix{margin:4px 0 8px 13px;font-size:13px}.fix summary{cursor:pointer;color:var(--green);font-weight:600}.fix pre{background:#f3f6f7;border:1px solid var(--line);border-radius:8px;padding:10px;overflow:auto;white-space:pre-wrap;margin:6px 0}.fix button{font-size:12px;padding:4px 10px}
+#allDialog{width:min(760px,94vw)}#allStaff{width:100%;margin-bottom:10px}#allStatus{font-weight:600;margin:14px 0 8px}.scoreTable{width:100%;border-collapse:collapse;font-size:14px}.scoreTable td{padding:7px 6px;border-bottom:1px solid var(--line)}.grade.skipped{background:#e7ebef;color:#42505c}
