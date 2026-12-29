@@ -13,12 +13,15 @@ const platform = `
  grant usage on schema public, storage to service_role;
  grant usage on schema storage, extensions to anon, authenticated;
  create table storage.buckets(id text primary key, name text, owner uuid, owner_id text,
-   public boolean default false, file_size_limit bigint, allowed_mime_types text[],
+   public boolean default false, avif_autodetection boolean default false, file_size_limit bigint,
+   allowed_mime_types text[], type text default 'STANDARD', versioning_status text default 'DISABLED',
    created_at timestamptz default now(), updated_at timestamptz default now());
  create table storage.objects(id uuid primary key default gen_random_uuid(),
    bucket_id text references storage.buckets(id), name text, owner uuid, owner_id text,
-   metadata jsonb, user_metadata jsonb, created_at timestamptz default now(),
-   updated_at timestamptz default now(), last_accessed_at timestamptz default now());
+   metadata jsonb, user_metadata jsonb, version text, archived_at timestamptz,
+   is_delete_marker boolean default false, is_versioned boolean default false,
+   path_tokens text[] generated always as (string_to_array(name, '/')) stored,
+   created_at timestamptz default now(), updated_at timestamptz default now(), last_accessed_at timestamptz default now());
  alter table storage.buckets enable row level security;
  alter table storage.objects enable row level security;
  grant all on storage.buckets, storage.objects to anon, authenticated, service_role;
@@ -68,6 +71,7 @@ function stamp(text) {
 }
 const ident = (name) => '"' + String(name).replaceAll('"', '""') + '"';
 const ownerColumn = /(^|_)(user|owner|member|profile|author|creator|created_by|uid)(_id)?$/i;
+const builtIn = new Set(['auth', 'storage', 'extensions', 'graphql', 'graphql_public', 'vault', 'realtime', 'pgsodium', 'pgbouncer', 'net', 'supabase_functions', 'supabase_migrations', 'cron']);
 const roles = ['anon', 'authenticated'];
 const commands = { r: 'SELECT', a: 'INSERT', w: 'UPDATE', d: 'DELETE' };
 const verbs = { SELECT: 'view', INSERT: 'create', UPDATE: 'edit', DELETE: 'delete' };
@@ -99,10 +103,18 @@ export async function scanProject(db, sql, { supabaseDefaults, staff = [], fromE
     const path = ' set search_path = "$user", public, extensions;';
     await db.exec(boot + platform + (supabaseDefaults ? defaults : '') + path);
     stage = 'Load the project SQL';
+    let skippedBuiltIn = 0;
     for (const statement of splitSql(sql)) {
       const first = bare(statement);
       if (/^CREATE\s+EXTENSION\b/i.test(first)) {
         extensions++;
+        continue;
+      }
+      // Supabase's own areas (auth, storage and others) come with their own tables, functions and
+      // triggers. The planner has stand-ins for those, so only rules and permissions are taken.
+      const area = /"?([A-Za-z_][A-Za-z0-9_]*)"?\."?[A-Za-z_]/.exec(first.slice(0, 400))?.[1]?.toLowerCase();
+      if (builtIn.has(area) && !/^(CREATE\s+POLICY|ALTER\s+POLICY|DROP\s+POLICY|GRANT|REVOKE|INSERT\s+INTO\s+"?storage"?\."?buckets)\b/i.test(first) && !/^ALTER\s+TABLE\b[^;]*ROW\s+LEVEL\s+SECURITY/i.test(first)) {
+        skippedBuiltIn++;
         continue;
       }
       try {
@@ -111,7 +123,10 @@ export async function scanProject(db, sql, { supabaseDefaults, staff = [], fromE
         const missingRole = e.code === '42704' && /^(GRANT|REVOKE)\b/i.test(first) && /role "([^"]+)" does not exist/.exec(e.message);
         if (missingRole) leftOut.push(`A permission for the role ${missingRole[1]}, which the stand-in database does not have: ${head(statement)}`);
         else if (harmless.test(first.slice(0, 300))) continue;
-        else if (platformSchema.test(first.slice(0, 200)) && !/^CREATE\s+POLICY\b/i.test(first))
+        else if (builtIn.has(area) && /^CREATE\s+POLICY\b/i.test(first))
+          leftOut.push(`A rule on a built-in Supabase table could not be loaded, so it was not tested: ${head(statement)} (${e.message.split('\n')[0].slice(0, 120)})`);
+        else if (builtIn.has(area) && ['42P01', '42883', '3F000', '42704'].includes(e.code)) skippedBuiltIn++;
+        else if (platformSchema.test(first.slice(0, 200)))
           leftOut.push(`A line about a built-in Supabase area: ${head(statement)}`);
         else throw Error(`${head(statement)} … failed: ${e.message.split('\n')[0].slice(0, 200)}`);
       }
@@ -720,6 +735,7 @@ export async function scanProject(db, sql, { supabaseDefaults, staff = [], fromE
     return {
       source,
       leftOut,
+      skippedBuiltIn,
       supabaseDefaults,
       summary: {
         tables: tables.length,
@@ -869,6 +885,8 @@ export function scanMarkdown(r) {
   }
   if (r.source === 'export' && !r.checked.storageRules)
     lines.push('## File storage', '', 'This export has no file storage rules, so storage was not checked. Storage rules live in the storage schema. Include it in the export to check them.', '');
+  if (r.skippedBuiltIn)
+    lines.push(`${plural(r.skippedBuiltIn, 'line')} about Supabase’s built-in areas (such as auth and storage) ${r.skippedBuiltIn === 1 ? 'was' : 'were'} skipped. The planner uses its own stand-ins for those, and keeps only the rules and permissions you set on them.`, '');
   if (r.leftOut?.length) {
     lines.push('## Left out', '', 'These lines could not be used, so the result does not reflect them:', '');
     for (const x of r.leftOut.slice(0, 40)) lines.push('- ' + x.replaceAll('|', '/'));

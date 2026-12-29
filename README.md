@@ -1,4 +1,4 @@
-# Supabase RLS Planner 4.8
+# Supabase RLS Planner 4.9
 
 **Plan who can view, create, edit, or delete data in your Supabase app. Test row-level security (RLS) policies offline with fictional users.**
 
@@ -49,7 +49,7 @@ npm run --silent all -- path/to/your-project --staff public.staff --site https:/
 | Database: tables and rules | Everything in [Check a whole project](#check-a-whole-project), read from `supabase/migrations` |
 | Database: functions, views and file storage | The same check's other sections |
 | Secret keys | Keys in the files and, from the terminal, in earlier versions |
-| Sign-in settings | `supabase/config.toml` |
+| Sign-in settings | `supabase/config.toml` or `supabase/config.jsonc` |
 | Website safety headers | Hosting files, or the live site when you pass `--site` |
 | Add-on packages | Only with `--online` |
 
@@ -237,7 +237,7 @@ npm run --silent app -- path/to/your-project --online   # also look up add-on pa
 - **Note** when the key is in a settings file that git ignores. That is where it belongs.
 - Placeholders such as `your-key-here` and local development addresses are skipped.
 
-**Sign-in settings.** Read from `supabase/config.toml` when the project has one: short passwords, sign-up without confirming an email, anonymous sign-ins, sign-in links that can be sent to almost any address, long-lived codes and sign-ins, and whether two-step sign-in and a bot check are on. That file sets up the local copy of a project. The live project is set in the Supabase dashboard and can differ, so compare the two.
+**Sign-in settings.** Read from `supabase/config.toml`, or `supabase/config.jsonc` as newer versions of the Supabase tool write it, when the project has one: short passwords, sign-up without confirming an email, anonymous sign-ins, sign-in links that can be sent to almost any address, long-lived codes and sign-ins, and whether two-step sign-in and a bot check are on. That file sets up the local copy of a project. The live project is set in the Supabase dashboard and can differ, so compare the two.
 
 **Keys in earlier versions.** Terminal only. Deleting a key from a file does not remove it from a project's saved history. When the folder is a git project, the command reads every earlier version on your computer and reports keys that are no longer in the files, with the file and the short ID of the version. Add `--no-history` to skip this.
 
@@ -277,6 +277,10 @@ You export the live database's **structure**: its tables, rules, functions and p
    ```
 
 The planner recognises an export by its opening lines. Add `--export` if yours is not recognised. For an export, only the permissions written in it count, because a live database lists every permission it has. Lines that only set up a session or name an owner are skipped. Lines that could not be used, such as a permission for a role the stand-in database does not have, are listed under **Left out** so you know what the result does not reflect. Any other line that fails stops the check with the reason.
+
+This path was checked against the real thing in 4.9. A Supabase database was started on a computer with the Supabase tool, the example project was applied to it, and `supabase db dump` was run, with and without the storage schema. The planner gave the same results on those exports as on the project files. The same things were then tried by hand on that real database, and each outcome matched: one account could not see another's invoice, could delete it with a request that names no row, a signed-out visitor could read every row through the view, and a signed-in stranger could see another person's file. [That genuine export](examples/supabase-export.sql) is included.
+
+When an export includes Supabase's built-in areas, such as `storage`, it carries their tables, functions and triggers too. The planner has its own stand-ins for those, so it skips that machinery and keeps only the rules and permissions you set there. The report says how many lines were skipped. A rule on a built-in table that cannot be loaded is listed under **Left out**.
 
 An export holds table, column, function and rule names. It holds no rows, but treat it as private anyway and keep it out of shared folders. [A made-up export](examples/live-export.sql) is included to try, produced from the example project with `pg_dump`. See the [tests](studio/export.test.mjs).
 

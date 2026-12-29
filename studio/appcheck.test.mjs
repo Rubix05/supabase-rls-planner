@@ -128,3 +128,29 @@ test('A secret-sounding browser name in an example env file is still weak', () =
   const r = check({ '.env.example': 'NEXT_PUBLIC_' + 'STRIPE_SECRET_KEY=\n' });
   assert.deepEqual(r.secrets.map((s) => s.id), ['public_secret_name']);
 });
+
+// Newer versions of the Supabase tool write the settings as supabase/config.jsonc.
+test('Sign-in settings are read from the newer config.jsonc format', () => {
+  const r = check({
+    'supabase/config.jsonc': `{
+  // comments and trailing commas are allowed here
+  "api": { "schemas": ["public", "graphql_public"], },
+  "auth": {
+    "site_url": "http://127.0.0.1:3000", /* local */
+    "minimum_password_length": 6,
+    "additional_redirect_urls": ["https://*"],
+    "email": { "enable_confirmations": false, "otp_expiry": 3600 },
+    "mfa": { "totp": { "enroll_enabled": true, "verify_enabled": true } },
+    "captcha": { "enabled": true, "note": "a // inside text is not a comment" },
+  },
+}`,
+  });
+  assert.equal(r.settingsFile, 'supabase/config.jsonc');
+  assert.deepEqual(sids(r), ['short_password:medium', 'wide_redirect:medium', 'no_email_confirmation:medium']);
+  assert.match(r.settings[0].fix, /config\.jsonc/);
+  assert.match(r.settings[0].fix, /"minimum_password_length": 8/);
+});
+test('A settings file that cannot be read is reported, not ignored', () => {
+  const r = check({ 'supabase/config.jsonc': '{ "auth": { "minimum_password_length": ' });
+  assert.deepEqual(sids(r), ['unreadable_settings:medium']);
+});

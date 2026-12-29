@@ -1,6 +1,6 @@
 {
   "name": "supabase-rls-planner",
-  "version": "4.8.0",
+  "version": "4.9.0",
   "private": true,
   "description": "Plan who can view, create, edit, or delete data in your Supabase app. Test row-level security (RLS) policies offline with fictional users.",
   "type": "module",

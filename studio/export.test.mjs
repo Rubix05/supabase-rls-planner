@@ -87,3 +87,31 @@ test('A long file full of comment lines is split quickly', () => {
   assert.equal(splitSql(big).length, 4000);
   assert.ok(Date.now() - started < 2000);
 });
+
+// A real Supabase database was started locally, the example applied, and "supabase db dump" run.
+test('A genuine Supabase export gives the same results as the project files', async () => {
+  const [live, files] = [await scan(read('supabase-export.sql')), await scan(read('project-check.sql'))];
+  assert.equal(live.source, 'export');
+  assert.deepEqual(grades(live), grades(files));
+  assert.deepEqual(live.views.map((v) => v.name + ':' + v.grade), ['public.invoice_totals:Weak']);
+  assert.deepEqual(live.leftOut, []);
+});
+// Lines of the kind a Supabase export carries when the storage schema is included.
+const storageLines = `
+CREATE TYPE "storage"."buckettype" AS ENUM ('STANDARD', 'ANALYTICS');
+CREATE TABLE IF NOT EXISTS "storage"."buckets" ("id" "text" NOT NULL, "name" "text" NOT NULL, "lifecycle_configuration" "jsonb");
+CREATE OR REPLACE FUNCTION "storage"."protect_bucket_control_columns"() RETURNS "trigger" LANGUAGE "plpgsql" AS $$ begin if new.lifecycle_configuration is not null then raise exception 'no'; end if; return new; end $$;
+CREATE OR REPLACE TRIGGER "protect_buckets" BEFORE INSERT OR UPDATE ON "storage"."buckets" FOR EACH ROW EXECUTE FUNCTION "storage"."protect_bucket_control_columns"();
+CREATE INDEX "idx_objects_bucket" ON "storage"."objects" USING "btree" ("bucket_id");
+ALTER TABLE "storage"."objects" ENABLE ROW LEVEL SECURITY;
+CREATE POLICY "read project files" ON "storage"."objects" FOR SELECT TO "authenticated" USING (("bucket_id" = 'project-files'::"text"));
+CREATE POLICY "by token" ON "storage"."objects" FOR DELETE TO "authenticated" USING ((("bucket_id" = 'project-files'::"text") AND ("path_tokens"[1] = ("auth"."uid"())::"text")));
+GRANT ALL ON TABLE "storage"."objects" TO "authenticated";
+`;
+test('Storage lines in a Supabase export: rules are kept, the built-in machinery is skipped', async () => {
+  const r = await scan(read('supabase-export.sql') + storageLines);
+  assert.deepEqual(r.storage.map((b) => b.name + ':' + b.findings.map((f) => f.id).join(',')), ['project-files:storage_open_read']);
+  assert.equal(r.checked.storageRules, 2);
+  assert.ok(r.skippedBuiltIn >= 5);
+  assert.match(scanMarkdown(r), /built-in areas/);
+});

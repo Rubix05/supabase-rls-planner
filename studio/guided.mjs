@@ -337,7 +337,7 @@ function show(answers, before = null) {
     '” using existing project documentation or local test results only. Identify the evidence or explain what is missing. Do not make changes, run tests, connect to live services or share any real data or secrets.\n' +
     open.map(line).join('\n');
   summary = [
-    'Supabase RLS Planner 4.8 · ' + report,
+    'Supabase RLS Planner 4.9 · ' + report,
     title,
     $('gScope').textContent,
     planText(current.record, current.plan.expect),

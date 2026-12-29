@@ -35,7 +35,7 @@ export function showApp(r) {
   group(
     'Sign-in settings',
     r.settings,
-    r.settingsFile ? 'No problems found in ' + r.settingsFile + '.' : 'No supabase/config.toml file was found, so sign-in settings were not checked.',
+    r.settingsFile ? 'No problems found in ' + r.settingsFile + '.' : 'No supabase/config.toml or config.jsonc file was found, so sign-in settings were not checked.',
   );
   group(
     'Website safety headers',

@@ -24,7 +24,7 @@ export function buildScorecard({ scan = null, app = null, site = null, scanError
     area('tables', 'Database: tables and rules', !!scan, scan ? flat(scan.tables) : [], noDatabase, access),
     area('other', 'Database: functions, views and file storage', !!scan, scan ? [...flat([...scan.functions, ...scan.views, ...scan.storage]), ...(scan.official?.findings ?? []).filter((f) => f.level === 'high').map((f) => ({ ...f, on: 'Supabase’s own checks' }))] : [], noDatabase, access),
     area('keys', 'Secret keys', !!app, app ? [...app.secrets, ...app.history.findings] : [], 'No project folder was read.'),
-    area('signin', 'Sign-in settings', !!app?.settingsFile, app?.settings ?? [], 'No supabase/config.toml file was found.', setup),
+    area('signin', 'Sign-in settings', !!app?.settingsFile, app?.settings ?? [], 'No supabase/config.toml or config.jsonc file was found.', setup),
     area('headers', 'Website safety headers', !!site || !!app?.headers.files.length, headers, 'No hosting settings file was found and no site address was given.', setup),
     area('packages', 'Add-on packages', !!app?.packages.checked, app?.packages.findings ?? [], app?.packages.file ? 'Needs the online lookup (--online).' : 'No package-lock.json file was found.', 'Software supply chain failures'),
   ];

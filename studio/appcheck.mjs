@@ -142,10 +142,60 @@ function readToml(text) {
   return out;
 }
 
-function checkSettings(text) {
-  const c = readToml(text);
+// The newer settings format: JSON with comments and trailing commas, nested by section.
+function readJsonc(text) {
+  let out = '',
+    i = 0,
+    inText = false;
+  while (i < text.length) {
+    const c = text[i];
+    if (inText) {
+      out += c;
+      if (c === '\\') out += text[++i] ?? '';
+      else if (c === '"') inText = false;
+      i++;
+    } else if (c === '"') {
+      inText = true;
+      out += c;
+      i++;
+    } else if (text.startsWith('//', i)) {
+      const end = text.indexOf('\n', i);
+      i = end < 0 ? text.length : end;
+    } else if (text.startsWith('/*', i)) {
+      const end = text.indexOf('*/', i + 2);
+      i = end < 0 ? text.length : end + 2;
+    } else {
+      out += c;
+      i++;
+    }
+  }
+  const flat = {};
+  const walk = (value, path) => {
+    if (value && typeof value === 'object' && !Array.isArray(value)) for (const [k, v] of Object.entries(value)) walk(v, path ? path + '.' + k : k);
+    else flat[path] = value;
+  };
+  walk(JSON.parse(out.replace(/,(\s*[}\]])/g, '$1')), '');
+  return flat;
+}
+// The same fix, written for the newer format.
+function asJsonc(fix) {
+  const lines = fix.split('\n');
+  const section = /^\[(.+)\]$/.exec(lines[0])?.[1] ?? '';
+  const rest = lines.slice(1).map((l) => l.replace(/^([A-Za-z0-9_]+) = (.*)$/, '"$1": $2,'));
+  return `// in supabase/config.jsonc, inside ${section.split('.').map((x) => '"' + x + '"').join(' > ')}\n${rest.join('\n')}\n// then set the same in the Supabase dashboard`;
+}
+
+function checkSettings(text, path) {
+  const modern = /\.jsonc?$/.test(path);
+  let c;
+  try {
+    c = modern ? readJsonc(text) : readToml(text);
+  } catch {
+    return [{ id: 'unreadable_settings', level: 'medium', text: `${path} could not be read, so sign-in settings were not checked. Check the file for a typing mistake.` }];
+  }
   const found = [];
-  const add = (id, level, message, fix) => found.push({ id, level, text: message, fix: '# in supabase/config.toml, then set the same in the Supabase dashboard\n' + fix, fixKind: 'toml' });
+  const add = (id, level, message, fix) =>
+    found.push({ id, level, text: message, fix: modern ? asJsonc(fix) : '# in supabase/config.toml, then set the same in the Supabase dashboard\n' + fix, fixKind: modern ? 'jsonc' : 'toml' });
   const length = c['auth.minimum_password_length'];
   if (!(length >= 8))
     add('short_password', 'medium', `Passwords can be as short as ${typeof length === 'number' ? length : 6} characters. Ask for at least 8.`, '[auth]\nminimum_password_length = 8');
@@ -279,8 +329,8 @@ export function checkFiles(files) {
     }
   }
   secrets.sort((a, b) => rank[a.level] - rank[b.level] || (a.file < b.file ? -1 : a.file > b.file ? 1 : a.line - b.line));
-  const settingsFile = usable.find((f) => /(^|\/)supabase\/config\.toml$/.test(f.path)) ?? null;
-  const settings = settingsFile ? checkSettings(settingsFile.text) : [];
+  const settingsFile = usable.find((f) => /(^|\/)supabase\/config\.(toml|jsonc|json)$/.test(f.path)) ?? null;
+  const settings = settingsFile ? checkSettings(settingsFile.text, settingsFile.path) : [];
   const lockFile = usable.filter((f) => /(^|\/)package-lock\.json$/.test(f.path)).sort((a, b) => a.path.length - b.path.length)[0];
   let count = 0;
   try {
@@ -320,7 +370,7 @@ export function appMarkdown(r) {
   else if (r.history.findings.length) for (const s of r.history.findings) lines.push(`- **${label[s.level]}:** ${s.text}`, ...fixLines(s));
   else lines.push(`No other keys were found in ${r.history.commits} earlier ${r.history.commits === 1 ? 'version' : 'versions'}.`);
   lines.push('', '## Sign-in settings', '');
-  if (!r.settingsFile) lines.push('No supabase/config.toml file was found, so sign-in settings were not checked.');
+  if (!r.settingsFile) lines.push('No supabase/config.toml or config.jsonc file was found, so sign-in settings were not checked.');
   else {
     if (r.settings.length) for (const s of r.settings) lines.push(`- **${label[s.level]}:** ${s.text}`, ...fixLines(s));
     else lines.push('No problems found in ' + r.settingsFile + '.');
