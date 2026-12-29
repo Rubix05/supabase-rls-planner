@@ -1,0 +1,394 @@
+.gintro {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 17px;
+  align-items: flex-end;
+  justify-content: space-between;
+  margin: 32px 0 23px;
+}
+.gintro h1 {
+  margin: 6px 0;
+}
+.gintro p {
+  font-size: 16px;
+}
+.gchoice,
+.ggrid,
+.gsteps,
+#gNumbers {
+  display: grid;
+  gap: 18px;
+}
+.gchoice {
+  grid-template-columns: repeat(4, 1fr);
+  margin-bottom: 20px;
+  gap: 12px;
+}
+.gchoice button {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 17px 18px;
+  border-radius: 13px;
+  font-size: 15px;
+}
+.gchoice svg {
+  color: #4c6b77;
+  flex-shrink: 0;
+}
+.gchoice [aria-pressed='true'] {
+  color: #075849;
+  background: #e0f5ed;
+  box-shadow: inset 0 0 0 1px var(--green);
+  border-color: var(--green);
+}
+.gchoice [aria-pressed='true'] svg {
+  color: var(--green);
+}
+.ggrid {
+  grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
+  gap: 20px;
+}
+.gside {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+.gstory {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+}
+.gstory h2 {
+  margin: 12px 0;
+}
+#gStory {
+  flex: 1;
+}
+#gStory div {
+  display: grid;
+  grid-template-columns: 26% 1fr;
+  gap: 6px;
+  padding: 8px 0;
+  font-size: 14px;
+}
+#gStory div + div {
+  border-top: 1px solid #edf1f3;
+}
+#gStory span {
+  color: #415868;
+}
+#gCopyPlan {
+  margin-top: 10px;
+}
+.gnext {
+  background: #edf6f4;
+  border-color: #cfe2dd;
+}
+.gnext .wide {
+  margin-top: 12px;
+}
+.gnext p,
+.gfoot {
+  font-size: 13px;
+  margin-top: 12px;
+}
+.gmatrix th small {
+  font-weight: 400;
+  display: block;
+  color: var(--muted);
+  font-size: 12px;
+}
+.gmatrix h2 {
+  margin-top: 11px;
+}
+.gmatrix td,
+.gmatrix th {
+  padding-top: 15px;
+  padding-bottom: 15px;
+}
+.gmatrix td button {
+  padding: 12px 0;
+}
+.gmatrix .gexplain {
+  font-size: 14px;
+  margin-top: 18px;
+}
+.gmatrix table {
+  margin: 7px 0 17px;
+}
+#gReset {
+  font-size: 13px;
+  padding: 6px 9px;
+  background: #f6f9fb;
+}
+.guided [tabindex='-1'] {
+  outline: none;
+  scroll-margin: 16px;
+}
+.guided p,
+.guided h2,
+.guided .step,
+.gsteps > div {
+  overflow-wrap: anywhere;
+}
+#gAssistant,
+#gResult,
+#gStop {
+  margin-top: 20px;
+}
+.gsteps {
+  grid-template-columns: 1fr 1fr;
+  margin: 20px 0 0;
+}
+.gsteps > div {
+  min-width: 0;
+  background: #f4f7f8;
+  padding: 20px;
+  border-radius: 14px;
+}
+.guided h3 {
+  font-size: 17px;
+  margin: 18px 0 6px;
+}
+.gsteps h3 {
+  margin-top: 0;
+}
+.gsteps p,
+.gsteps details,
+.gsteps textarea,
+#gResult details {
+  margin: 13px 0;
+}
+.gsteps textarea {
+  font-size: 13px;
+  line-height: 1.55;
+}
+#gNotice:not(:empty),
+#gMessage {
+  background: #e5eff7;
+  padding: 14px 18px;
+  border-radius: 10px;
+  margin-top: 14px;
+  color: #274968;
+}
+#gNotice:not(:empty) {
+  background: #fff0dc;
+  color: #7e3d15;
+}
+#gNumbers {
+  grid-template-columns: repeat(3, 1fr);
+  margin: 20px 0;
+  gap: 12px;
+}
+#gNumbers div {
+  padding: 14px 18px;
+  border-radius: 12px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-weight: 600;
+}
+#gNumbers strong {
+  font-size: 25px;
+  font-variant-numeric: tabular-nums;
+}
+.guided .matches {
+  background: #e0f5ed;
+  color: #075849;
+}
+.guided .diff {
+  background: #fff0df;
+  color: #883b08;
+}
+.guided .unsure {
+  background: #edf0fa;
+  color: #434a73;
+}
+#gIssues p,
+#gRows p {
+  padding: 9px 11px;
+  border-radius: 9px;
+  margin-top: 6px;
+}
+#gIssues p:last-child {
+  padding-left: 0;
+}
+#gRows p:nth-child(odd) {
+  background: #f5f8fa;
+}
+#gResult details {
+  margin: 19px 0;
+}
+#gResult .controls {
+  border-top: 1px solid var(--line);
+  padding-top: 18px;
+}
+#gGuide li {
+  margin-bottom: 12px;
+}
+#gManual textarea {
+  margin-top: 15px;
+}
+@media (max-width: 1000px) {
+  .gchoice button {
+    gap: 7px;
+    padding: 14px 10px;
+  }
+  .ggrid {
+    gap: 14px;
+  }
+  .guided .card {
+    padding: 18px;
+  }
+  .gmatrix th small {
+    font-size: 11px;
+  }
+}
+@media (max-width: 900px) {
+  .ggrid,
+  .gsteps {
+    grid-template-columns: 1fr;
+  }
+  .gchoice {
+    grid-template-columns: 1fr 1fr;
+  }
+  .bar .connected {
+    display: none;
+  }
+  .bar #modeSwitch {
+    margin-left: auto;
+  }
+  .bar #history {
+    margin-left: 0;
+  }
+  .gchoice button {
+    padding: 15px;
+  }
+  .gintro {
+    margin: 24px 0 17px;
+  }
+}
+@media (max-width: 600px) {
+  .bar {
+    padding-top: 9px;
+    padding-bottom: 9px;
+  }
+  .bar:has(#history:not([hidden])) .brand {
+    width: 100%;
+  }
+  .bar:has(#history:not([hidden])) #modeSwitch {
+    margin-left: 0;
+  }
+  .guided .card {
+    padding: 15px;
+  }
+  .gintro p {
+    font-size: 14px;
+  }
+  .gintro button {
+    padding: 7px 12px;
+  }
+  .gintro {
+    gap: 12px;
+  }
+  .gchoice {
+    gap: 8px;
+    margin-bottom: 14px;
+  }
+  .gchoice button {
+    padding: 13px 9px;
+    font-size: 13px;
+  }
+  .gchoice svg {
+    width: 18px;
+    height: 18px;
+  }
+  .gmatrix th small {
+    display: none;
+  }
+  .gmatrix td,
+  .gmatrix th {
+    padding: 10px 2px;
+  }
+  .gmatrix th {
+    font-size: 12px;
+  }
+  .gmatrix th:first-child {
+    width: 25%;
+    padding-left: 0;
+  }
+  .gmatrix td button {
+    border-radius: 7px;
+    font-size: 13px;
+  }
+  .gfoot {
+    font-size: 12px;
+  }
+  .gsteps > div {
+    padding: 13px;
+  }
+  #gNumbers {
+    gap: 6px;
+  }
+  #gNumbers div {
+    display: block;
+    padding: 10px 7px;
+    text-align: center;
+    font-size: 12px;
+  }
+  #gNumbers strong {
+    display: block;
+    font-size: 22px;
+  }
+  #gRecord {
+    font-size: 16px;
+  }
+  .gintro h1 {
+    font-size: clamp(22px, 7vw, 31px);
+  }
+}
+@media (max-width: 385px) {
+  .bar {
+    gap: 5px;
+  }
+  .bar button {
+    padding: 7px 5px;
+    font-size: 11px;
+  }
+  .bar .brand {
+    font-size: 15px;
+  }
+  .gmatrix th {
+    font-size: 11px;
+  }
+  .gchoice button {
+    font-size: 12px;
+  }
+  .gmatrix td button {
+    font-size: 12px;
+  }
+}
+@media (max-width: 345px) {
+  .gmatrix th {
+    font-size: 10px;
+  }
+  .gchoice button {
+    font-size: 11px;
+    gap: 5px;
+  }
+  .guided .card {
+    padding: 10px;
+  }
+}
+
+.gintro > div:first-child {max-width: 755px}
+.gintro h1 {font-size: clamp(29px, 3.2vw, 40px)}
+.gintro p {max-width: 625px}
+@media(max-width: 720px) {
+  .bar {padding-top: 10px; padding-bottom: 10px; gap: 8px}
+  .bar .brand {width:100%;font-size:19px}
+  .bar #modeSwitch, .bar #help, .bar #history {margin-left:0}
+  .gintro h1 {font-size:clamp(24px, 7vw, 31px)}
+}

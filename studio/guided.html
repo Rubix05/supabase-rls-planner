@@ -1,0 +1,153 @@
+<main class="wrap guided" id="guided">
+  <div class="gintro">
+    <div>
+      <div class="eyebrow">ROW-LEVEL SECURITY &nbsp; / &nbsp; GUIDED MODE</div>
+      <h1>Who should have access to your data?</h1>
+      <p>Plan who can view, create, edit, or delete records in your Supabase app. Try an example offline.</p>
+    </div>
+    <div class="controls">
+      <button id="gOpen">Open plan</button><button id="gSave">Save plan</button>
+    </div>
+  </div>
+  <fieldset id="gControls" tabindex="-1">
+    <div class="gchoice" id="gChoices" role="group" aria-label="App type"></div>
+    <div class="ggrid">
+      <section class="card gmatrix">
+        <div class="row">
+          <div class="step">01 &nbsp; Your rules</div>
+          <button id="gReset">Reset choices</button>
+        </div>
+        <h2 id="gHeading"></h2>
+        <p id="gCaption"></p>
+        <label for="gRecord" id="gLabel"
+          >What is one item called? Use a general name, like invoice.</label
+        >
+        <input id="gRecord" maxlength="48" placeholder="Example — invoice" autocomplete="off" />
+        <p class="gexplain">
+          Tap a <b>Yes</b> or <b>No</b> to change your plan. The owner is the person the item
+          belongs to.
+        </p>
+        <table>
+          <thead>
+            <tr>
+              <th>Person</th>
+              <th>View</th>
+              <th>Create</th>
+              <th>Edit</th>
+              <th>Delete</th>
+            </tr>
+          </thead>
+          <tbody id="gMatrix"></tbody>
+        </table>
+        <p class="gfoot" id="gMeaning"></p>
+      </section>
+      <aside class="gside">
+        <div class="card gstory">
+          <div class="step">02 &nbsp; Read it back</div>
+          <h2>In plain English</h2>
+          <div id="gStory" aria-live="polite"></div>
+          <button id="gCopyPlan" class="wide">Copy my rules</button>
+        </div>
+        <div class="card gnext">
+          <div class="step">03 &nbsp; Compare</div>
+          <button id="gDemo" class="primary wide">Try the example →</button>
+          <button id="gOwn" class="wide">Compare with my AI builder →</button>
+          <p id="gHint"></p>
+        </div>
+      </aside>
+    </div>
+  </fieldset>
+  <button id="gStop" hidden>Stop example</button>
+  <p role="status" id="gMessage" tabindex="-1" hidden></p>
+  <section id="gAssistant" tabindex="-1" class="card" hidden>
+    <div class="step">Your app &nbsp; / &nbsp; Builder review</div>
+    <h2>Ask the tool that built your app</h2>
+    <p>
+      Use the project chat in Claude Code, Cursor, Lovable or another builder. This page never sends
+      your information. You choose what to paste. Leave out private information.
+    </p>
+    <div class="gsteps">
+      <div>
+        <h3>1. Copy the request</h3>
+        <p>
+          Paste it into your project chat. It asks for a description of existing permissions without
+          giving away your answers.
+        </p>
+        <button id="gCopyPrompt" class="primary">Copy request</button>
+        <details id="gShow">
+          <summary>Read or copy manually</summary>
+          <textarea id="gPrompt" aria-label="Request to copy" readonly rows="10"></textarea>
+        </details>
+      </div>
+      <div>
+        <h3>2. Paste the builder’s reply</h3>
+        <p>Include the request ID and the four-person table. Leave uncertain answers as UNKNOWN.</p>
+        <textarea
+          id="gReply"
+          rows="6"
+          aria-label="Builder reply"
+          placeholder="Paste the reply here. Keep the first line."
+        ></textarea>
+        <button id="gCompare" class="primary">Compare reply with my plan</button>
+      </div>
+    </div>
+    <p id="gNotice" role="status"></p>
+  </section>
+  <section id="gResult" hidden class="card" tabindex="-1">
+    <div class="step" id="gOrigin"></div>
+    <div class="row">
+      <h2 id="gTitle"></h2>
+      <button id="gExport">Save summary</button>
+    </div>
+    <p id="gScope"></p>
+    <div id="gNumbers"></div>
+    <div id="gChanged"></div>
+    <div id="gIssues"></div>
+    <details id="gAll">
+      <summary>See all 16 answers</summary>
+      <div id="gRows"></div>
+    </details>
+    <div class="controls">
+      <button id="gFollow" hidden>Copy follow-up for my builder</button
+      ><button id="gEdit">Edit my plan</button>
+    </div>
+  </section>
+  <footer>
+    Works offline with fictional examples. No sign-in or database keys required.
+    <button id="gAbout">About &amp; licenses</button>
+  </footer>
+</main>
+<input type="file" id="gPlanFile" accept=".json" hidden />
+<dialog id="gGuide">
+  <form method="dialog"><button class="close" aria-label="Close">×</button></form>
+  <h2>Start with a client portal</h2>
+  <p>
+    Imagine one client’s case update. The client should be able to read it, and staff should be able
+    to write it. Other clients should have no access.
+  </p>
+  <ol>
+    <li>
+      Choose <strong>Client portal</strong> and try the example. Compare the original and revised
+      rules for a fictional case update.
+    </li>
+    <li>
+      Change <strong>Other user → View</strong> to Yes. Try the example again. The rules in the
+      example stay the same, so the app will show where your plan differs.
+    </li>
+    <li>
+      For your own project, select <strong>My own app</strong>, name a single record type, then
+      click <strong>Compare with my AI builder</strong>. You control what gets copied. This app
+      never contacts your builder.
+    </li>
+  </ol>
+  <p>
+    Guided results describe examples or a builder’s reply. They cannot confirm what happens in a
+    live app. Developer mode can run compatible local database rules separately.
+  </p>
+</dialog>
+<dialog id="gManual">
+  <form method="dialog"><button class="close" aria-label="Close">×</button></form>
+  <h2>Copy this text</h2>
+  <p>Select the text and copy it manually.</p>
+  <textarea id="gClipboard" aria-label="Text to copy" rows="12" readonly></textarea>
+</dialog>

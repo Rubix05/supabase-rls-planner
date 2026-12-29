@@ -1,0 +1,40 @@
+{
+  "format": "policy-studio-2",
+  "plan": {
+    "version": 1,
+    "table": "public.notes",
+    "id": "id",
+    "owner": "user_id",
+    "field": "body",
+    "extra": {},
+    "expect": {
+      "guest": [
+        false,
+        false,
+        false,
+        false
+      ],
+      "owner": [
+        true,
+        true,
+        true,
+        true
+      ],
+      "member": [
+        false,
+        false,
+        false,
+        false
+      ],
+      "admin": [
+        false,
+        false,
+        false,
+        false
+      ]
+    }
+  },
+  "sql": "-- Fictional, self-contained table. The studio provides auth.uid(), auth.jwt(),\n-- anon and authenticated. Do not include real data or credentials.\ncreate table public.notes (\n  id uuid primary key,\n  user_id uuid not null references auth.users(id),\n  body text not null\n);\n\ngrant select on public.notes to anon;\ngrant select, insert, delete, update(body) on public.notes to authenticated;\nalter table public.notes enable row level security;\n\ncreate policy owner_access on public.notes\n  for all to authenticated\n  using (user_id = (select auth.uid()))\n  with check (user_id = (select auth.uid()));\n",
+  "previous": null,
+  "baseline": "-- Fictional, self-contained table. The studio provides auth.uid(), auth.jwt(),\n-- anon and authenticated. Do not include real data or credentials.\ncreate table public.notes (\n  id uuid primary key,\n  user_id uuid not null,\n  body text not null\n);\n\ngrant select on public.notes to anon;\ngrant select, insert, delete, update(body) on public.notes to authenticated;\nalter table public.notes enable row level security;\n\ncreate policy owner_access on public.notes\n  for all to authenticated\n  using (user_id = (select auth.uid()))\n  with check (user_id = (select auth.uid()));\n\n-- An administrator may read other people's notes, but may only edit their own.\ncreate policy admin_review on public.notes\n  for select to authenticated\n  using ((select auth.jwt()) -> 'app_metadata' ->> 'role' = 'admin');\n"
+}

@@ -1,0 +1,37 @@
+{
+  "name": "supabase-rls-planner",
+  "version": "3.4.0",
+  "private": true,
+  "description": "Plan who can view, create, edit, or delete data in your Supabase app. Test row-level security (RLS) policies offline with fictional users.",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "test": "node tests/run.mjs",
+    "test:harness": "node tests/self-test.mjs",
+    "build": "node studio/build.mjs",
+    "check": "node studio/check.mjs",
+    "test:studio": "node --test studio/engine.test.mjs studio/review.test.mjs studio/guided.test.mjs studio/broad-writes.test.mjs studio/scan.test.mjs",
+    "review": "node studio/batch.mjs",
+    "scan": "node studio/scan-cli.mjs"
+  },
+  "dependencies": {
+    "@electric-sql/pglite": "0.6.4"
+  },
+  "devDependencies": {
+    "esbuild": "0.25.12"
+  },
+  "keywords": [
+    "supabase",
+    "rls",
+    "row-level-security",
+    "postgresql",
+    "permissions",
+    "policy-testing",
+    "pglite",
+    "lovable",
+    "cursor",
+    "claude-code"
+  ]
+}

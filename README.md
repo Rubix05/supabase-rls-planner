@@ -1,0 +1,168 @@
+# Supabase RLS Planner 3.4
+
+**Plan who can view, create, edit, or delete data in your Supabase app. Test row-level security (RLS) policies offline with fictional users.**
+
+**[Get the offline app](dist/supabase-rls-planner.html)** · [Try a one-minute example](#try-it-without-writing-code) · [Check a whole project](#check-a-whole-project) · [Test your own rules](#developer-mode)
+
+On GitHub, open the offline app link above and choose **Download raw file**. Open the downloaded HTML in a desktop browser. No account or installation required.
+
+**Should another customer be able to see this record?** Decide in plain English. Compare your choices with a reply from Claude Code, Lovable or Cursor, or send the same plan to a developer to test against local database rules.
+
+In Supabase, **row-level security (RLS)** lets you set rules for individual records. Developer mode runs local tests against rules you supply. Guided mode uses examples or your builder’s reply. Neither mode connects to your live database.
+
+![The guided planner showing a client who can read their own case update and staff who can write it](docs/guided.png)
+
+## Try it without writing code
+
+1. Open the downloaded HTML file. If you have the release ZIP, extract it and open **dist/supabase-rls-planner.html**. File previews may disable scripts.
+2. Leave **Client portal** selected. Imagine one fictional client's case update. The client can read it, other clients have no access, and an admin can post and edit updates.
+3. Choose **Try the example**. Two temporary local PostgreSQL databases run the same 16 checks. All 16 answers match the revised example. An admin lost the ability to delete an update.
+4. Select **Edit my plan**. Change **Other user → View** to Yes and try again. The example still keeps other clients out. The difference tells you which choice to revisit.
+5. Try **Private journal** to see an admin lose viewing access or **Shared tasks** to see an admin gain deletion rights.
+
+The owner is the person the item belongs to. Create means creating another item for that same person. A visitor is signed out. Other user and admin are separate accounts. The planner covers these four people and four actions for one item at a time.
+
+## Compare your plan with a builder's reply
+
+1. Select **My own app**. Give one item a general name like “invoice”. Keep personal data, credentials and client details out of the plan. Choose the permissions you want.
+2. Select **Compare with my AI builder** and **Copy request**. Paste it into your project chat in Claude Code, Lovable, Cursor or another builder. The request leaves out your chosen answers. It asks the builder to use existing documentation, role settings and local test results. The page never connects to that service.
+3. Paste the request ID and table into the reply box and select **Compare reply with my plan**. Keep the request identifier on the first line. The app accepts the original six lines, a Markdown table, or a tab-separated table. If you change item types or reload the page, use the new request.
+4. Inspect any differences and unknowns. Use **Copy follow-up for my builder** to ask for supporting evidence. A builder can misunderstand the project. Even 16 matches cannot establish that your live app enforces the plan.
+
+**Copy my rules** gives you plain text to share. **Save plan** downloads your choices and item name to a file you can reopen with **Open plan**. **Save summary** downloads the current results separately. Unsaved work disappears when the tab closes. A guided plan contains no database code. Share the plan file with a developer to use those same 16 choices in a local test. It contains the item label, so keep it generic.
+
+## Check a whole project
+
+New in 3.4. Point the planner at every SQL file in a project and it checks each table for the mistakes behind most real data leaks.
+
+**In the app:** select **Developer mode**, then **Check whole project**. Choose **Open SQL files** and pick every file in your project's `supabase/migrations` folder, or paste the SQL. Select **Check every table**. **Save report** downloads the result as a Markdown file.
+
+**From a terminal:**
+
+```sh
+npm run --silent scan -- path/to/your-project/supabase/migrations
+```
+
+The project files are only read. Each table gets one of three results.
+
+| Result | Meaning |
+| --- | --- |
+| **Weak** | Something lets people see or change rows they probably should not. Fix before launch. |
+| **Review** | Could be fine, could be a mistake. A person needs to decide. |
+| **No problems found** | These checks passed. This does not mean the app is secure. |
+
+What it looks for:
+
+- **Row-level security turned off.** Weak when an app role has permission on the table. Review when no role has permission yet.
+- **Rules that are open to everyone.** Each rule is run as a signed-out visitor and as a signed-in stranger, without a row. If the answer is yes regardless of the row, the rule is open. This catches `using (true)` and also rules that only ask "is this person signed in". An open write rule is Weak. An open read rule is Review, because some tables are meant to be public.
+- **Edit rules that do not check the new values.** The rule limits which rows a person can edit but lets them change a row into anything, including handing it to someone else.
+- **Rules without the matching permission.** A rule exists, but the role has no table permission (grant) for that action, so the rule can never take effect.
+- **Security on with no rules.** Reported as a note. The app cannot reach the table directly, which is often on purpose.
+
+By default the check gives the `anon` and `authenticated` roles full permission on new tables, the way Supabase has set up the `public` schema, unless your SQL takes it away. Untick **Use Supabase's default table permissions**, or pass `--no-supabase-defaults`, to count only the grants your SQL contains. Newer Supabase projects may not grant these by default, so check which applies to yours.
+
+Limits. A rule that depends on the row, such as "the owner", is not judged here. Use the 16 checks in developer mode for that. Database functions, views and file storage rules are counted in the report and not checked. `create extension` lines are left out so the SQL can load. The local database stands in for Supabase's storage and realtime pieces only far enough for typical migrations to load, and SQL that needs more will stop with an error. The report includes table and rule names, so read it before sharing. The command exits with 0 when no table is Weak, 1 when one is, and 2 when the SQL could not load. Add `--json` for machine-readable output. See the [tests](studio/scan.test.mjs).
+
+## Developer mode
+
+Select **Developer mode** at the top. Load a local project or choose a table and prepare its rules. Click **Use guided plan** to preview changes for that table. Choose the current plan or open a saved **access-plan.json**. Check that the record and roles match what you intend, then click **Apply choices**. This copies only the 16 expected answers. The SQL and table settings stay intact. Run the checks separately.
+
+The two modes keep independent copies. Edits to the guided plan take effect in developer mode only when you apply them again.
+
+**Review a proposed Supabase permission change before merging it.** Run the same 16 expectations against two local versions of one table. A passing test suite can still contain an important access change.
+
+![The example shows an admin losing read access, with the other 15 cases unchanged](docs/compare.png)
+
+In the example, the team wants notes to be private even from administrators. The proposed rules meet all 16 expectations. The comparison shows exactly which permission changed. [See the review summary](docs/example-summary.md).
+
+### First developer run
+
+1. Open **dist/supabase-rls-planner.html** from the release ZIP in a modern desktop browser. If you have the single-file download, open it directly. A preview pane may disable scripts. No account, extensions, keys or installation required. To build from source, see **For developers** below.
+2. Click **Developer mode**. Leave **Compare · Owner-only notes** selected. Click **Compare 16 permissions**. The example should show one removal and 15 unchanged. Expand any result to see its query and sample values.
+3. Click **GitHub summary** to download a Markdown table for a code review. This includes table names and outcomes. It omits SQL, IDs, sample values and raw errors. Review it before sharing. **Save report** provides a private HTML report including query details and values.
+4. Try **Walkthrough · One mismatch** for a single version with an intentional disagreement between plan and policy. Before changing a cell, decide whether the expectation or the rule needs to change. A green result only means they agree.
+
+## Compare your own versions
+
+Choose **My own table** and load the proposed setup. Use **+ Before SQL** to add the original. Both versions need a complete, trusted local setup with the same table and column mapping. A change fragment by itself is insufficient. Use **Open SQL files** to select several files at once. The app joins them in filename order, such as `01_schema.sql` then `02_rules.sql`. Confirm the displayed order and review the text. Unsupported SQL stops the run. Each combined setup can contain up to 250,000 characters.
+
+The comparison applies the same matrix to each version in a fresh database. The match count evaluates the proposed version. An observed access gain or removal can be intentional. A database error in either version makes that comparison inconclusive.
+
+Use **Save project** to keep your setups, plan and latest outcomes together. **Open project** can also read single-version projects from 2.0. **History** retains up to eight completed setups in this tab. Restoring one replaces unsaved edits and does not execute its SQL. Clearing history or reloading empties that list. Keep project files private if they contain your SQL. No automatic uploads or browser storage are required.
+
+For a single version, use **Before SQL → Remove comparison**. The results then compare with the previous completed run for the same table and sample fields. Keyboard shortcuts are Ctrl or ⌘ + Enter to run and Ctrl or ⌘ + S to save.
+
+## Using a project you own
+
+Choose **My own table**. Review the starter SQL and replace it with a small, trusted, self-contained SQL fixture from your local project. A fixture is the minimum setup needed to reproduce a rule with fictional records. The supplied [tasks example](examples/tasks.sql) demonstrates a separate schema and one required extra field.
+
+- Include the table definition, explicit grants, row-level security (RLS) and policies, and any supporting tables or functions needed by those policies. Keep the target table empty. Leave out customer data, credentials, transaction commands and hosted-service configuration.
+- Map the lowercase schema and table name, a UUID primary key, a UUID owner column and one editable text field. The field must accept the values `Sample` and `Revised`. A UUID is a unique identifier such as the IDs below.
+- Enter other required values as a flat JSON object, such as `{"category":"home"}`. Both inserted rows use the same extra fields. For foreign keys, create matching fictional parent rows in setup SQL. If you need an entire Supabase stack or complex custom claims, use that project's own integration tests.
+- Set the intended permissions separately. All actions target one owner's data. **Create** means adding a second row assigned to that same owner, including when a different actor is making the request.
+- Use **Preview tests** to inspect the 16 main SQL checks (follow-up attempts appear in the results when they matter), save just the plan or open a separate plan. Loading a plan keeps the current setup SQL. Use **Setup SQL** or **After SQL** to import or save SQL separately.
+
+| Actor | Database role | Simulated identity |
+| --- | --- | --- |
+| Guest | anon | No user ID |
+| Owner | authenticated | 10000000-0000-4000-8000-000000000001 |
+| Other member | authenticated | 10000000-0000-4000-8000-000000000002 |
+| Admin | authenticated | 10000000-0000-4000-8000-000000000003 |
+
+The studio supplies three fictional `auth.users` rows with `id`, `email` and `raw_app_meta_data`. This minimal fixture supports foreign keys to the user ID. It supplies `auth.email()`, `auth.uid()`, `auth.role()` and `auth.jwt()`. Signed-in users have `app_metadata.role` set to `member` or `admin`. Admin is a regular signed-in user with an extra claim. No service credentials are used. The existing and new fictional row IDs end in 010 and 011, respectively, with the same prefix as the user IDs.
+
+## Reading a result
+
+**Match** means the observed operation matches the plan. **Mismatch** shows the observed access and expected access separately. **Error** means the test could not establish an answer. Setup failures stop the run. A blocked operation may change zero rows or raise a permission error (SQLSTATE 42501). This describes the effective outcome, without proving which database rule caused it. Errors inside SQL helpers can affect the result. Include expected successes as well as expected denials.
+
+Since 3.4, a block caused by a missing table permission (grant) says so. The detail reads **No table permission (42501)** and the explanation names the role and the missing permission. If a rule exists for that action, the explanation adds that the rule cannot take effect without the permission. Before 3.4 this looked the same as a rule doing its job.
+
+Each attempt runs in its own transaction under the selected role. The runner checks that row security is active and reads back the target after normal writes, then rolls back. This is a focused example for a single table and synthetic identities. It cannot certify a production application, verify real authentication or tokens, test signed URLs, check every field or model arbitrary membership logic. Do not run untrusted project files or SQL. The browser app has no server connection. The optional CLI also executes SQL locally.
+
+### Writes that do not name a row
+
+PostgreSQL applies read rules as well as write rules when an edit or delete names a row. Version 3.2 only tried writes that named a row, so an update or delete policy of `using (true)` could look blocked when the read policy was the only thing in the way.
+
+Since 3.3, an edit or delete that looks blocked is tried again without naming a row. A blocked edit by another signed-in person is also tried while taking ownership of the row. If any attempt works, the result is **Allow**, with a note saying how. A trigger that refuses the ownership change counts as a block.
+
+What this means for a live app depends on how it is reached. Supabase's Data API normally refuses updates and deletes that have no filter. Database functions, direct connections and self-hosted setups may behave differently. Treat the result as a write rule that is broader than your plan, and fix the rule instead of relying on another layer. See the [regression tests](studio/broad-writes.test.mjs).
+
+## For developers
+
+The release ZIP includes the prebuilt file. From a source checkout, use Node.js 22 or newer (tested with 24) and run the following commands from this directory.
+
+```sh
+npm ci --ignore-scripts
+npm run build
+npm run check
+npm run check -- examples/tasks.json examples/tasks.sql
+npm run --silent review
+npm run --silent scan -- examples/notes.sql
+npm run test:studio
+npm test
+npm run test:harness
+```
+
+The first command downloads pinned dependencies. The build produces `dist/supabase-rls-planner.html`. To repeat a saved browser project from the terminal, put the JSON file alongside this README and run `npm run check -- policy-project.json`. A mismatch or setup error exits with a nonzero status. To test revised rules while keeping your original expectations, supply an overriding SQL file as the second argument.
+
+### Automated review
+
+The [plans folder](plans) contains two complete examples. Put each trusted, fictional project you want checked in this folder with a descriptive filename, such as `orders.json`. This is a batch of independent table simulations. It does not load your repository’s current migrations by itself. Keep each setup in sync with the changes being reviewed, or pass the current SQL directly as shown below. Never commit secrets or customer records.
+
+```sh
+# Compare two complete setups. A filename or a directory of ordered .sql files works.
+npm run --silent check -- examples/review.json examples/review.sql --before examples/notes.sql --format markdown
+
+# Save one JSON result or JUnit XML file for a test dashboard.
+npm run --silent check -- plans/owner-only.json --format json > result.json
+npm run --silent check -- plans/owner-only.json --format junit > result.xml
+
+# Run all full projects in a folder and save a review summary.
+npm run --silent review -- plans > review.md
+```
+
+The command exits with 0 for a match, 1 for a mismatch or inconclusive check and 2 for a setup error. The batch command skips no failed projects and allows 60 seconds per project. Use the full project JSON for batch runs. Plan-only JSON requires a separate SQL file. Single-project text output can include setup error details.
+
+The [workflow](.github/workflows/policies.yml) runs on pushes and pull requests. It runs the saved projects and writes the Markdown review to the Actions job summary. It checks the studio, builds the offline app, and runs the original [49-check workspace example](WORKSPACE-EXAMPLE.md) in both PGlite and PostgreSQL 16. That separate example covers membership removal, rejoining, files and team boundaries. Its five harness tests exercise failure handling. For the optional browser integration test, see [browser testing](browser-tests/README.md).
+
+MIT license for the project source. The built HTML includes the applicable PGlite and PostgreSQL notices under **About & licenses**. Independent project, unaffiliated with Supabase.

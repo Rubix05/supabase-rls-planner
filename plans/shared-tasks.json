@@ -1,0 +1,41 @@
+{
+  "format": "policy-studio-1",
+  "plan": {
+    "version": 1,
+    "table": "workshop.tasks",
+    "id": "task_id",
+    "owner": "creator",
+    "field": "title",
+    "extra": {
+      "category": "home"
+    },
+    "expect": {
+      "guest": [
+        false,
+        false,
+        false,
+        false
+      ],
+      "owner": [
+        true,
+        true,
+        true,
+        true
+      ],
+      "member": [
+        true,
+        false,
+        false,
+        false
+      ],
+      "admin": [
+        true,
+        false,
+        false,
+        true
+      ]
+    }
+  },
+  "sql": "-- A second project with different names, permissions and a required field.\ncreate schema workshop;\ngrant usage on schema workshop to anon, authenticated;\ncreate table workshop.tasks (\n  task_id uuid primary key,\n  creator uuid not null,\n  title text not null,\n  category text not null check (category in ('home', 'work'))\n);\nalter table workshop.tasks enable row level security;\ngrant select on workshop.tasks to anon, authenticated;\ngrant insert, update(title), delete on workshop.tasks to authenticated;\n\ncreate policy shared_read on workshop.tasks for select\n  to authenticated using (true);\ncreate policy creator_writes on workshop.tasks for all to authenticated\n  using (creator = auth.uid()) with check (creator = auth.uid());\ncreate policy admin_delete on workshop.tasks for delete to authenticated\n  using (auth.jwt() -> 'app_metadata' ->> 'role' = 'admin');\n",
+  "previous": null
+}

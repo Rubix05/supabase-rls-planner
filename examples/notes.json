@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "table": "public.notes",
+  "id": "id",
+  "owner": "user_id",
+  "field": "body",
+  "extra": {},
+  "expect": {
+    "guest":  [false, false, false, false],
+    "owner":  [true,  true,  true,  true],
+    "member": [false, false, false, false],
+    "admin":  [true,  false, false, false]
+  }
+}

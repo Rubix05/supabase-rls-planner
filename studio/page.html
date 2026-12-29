@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval' blob:; style-src 'unsafe-inline'; worker-src blob:; connect-src 'none'; img-src data:">
+<title>Supabase RLS Planner | Plan permissions and test row-level security offline</title>
+<meta name="description" content="Plan who can view, create, edit, or delete data in your Supabase app. Test row-level security (RLS) policies offline with fictional users.">
+<style>/*STYLES*/</style></head>
+<body>
+<header><div class="wrap bar">
+ <div class="brand"><svg viewBox="0 0 36 36" width="32" height="32" fill="none" aria-hidden="true"><rect width="36" height="36" rx="10" fill="#086c5c"/><path d="M9 10L18 7L27 10V17Q27 25 18 29Q9 25 9 17Z" stroke="white" stroke-width="2"/><path d="m13 17 4 4 7-8" stroke="#bafad0" stroke-width="2.5"/></svg>Supabase RLS Planner</div>
+ <span class="connected"><i></i>Offline workspace</span>
+ <button id="modeSwitch">Developer mode</button><button id="history" hidden>History (0)</button><button id="help">Quick guide</button>
+</div></header>
+<!--GUIDED-->
+<main class="wrap" id="developer" hidden>
+<div class="intro"><div><div class="eyebrow">SUPABASE &nbsp; / &nbsp; ROW-LEVEL SECURITY</div>
+<h1>Whose access changed?</h1>
+<p>Compare two versions of a table’s rules in a private, offline workspace.</p></div>
+<div class="controls"><button id="scanOpen">Check whole project</button><button id="openProject">Open project</button><button id="saveProject">Save project</button></div></div>
+<fieldset id="workspace">
+<div class="layout">
+<section class="settings card">
+ <div class="step">01 &nbsp; Table setup</div>
+ <label for="preset">Starting point</label>
+ <select id="preset"><option value="review">Compare · Owner-only notes</option><option value="notes">Example · Private notes</option><option value="tasks">Example · Shared tasks</option><option value="lesson">Walkthrough · One mismatch</option><option value="custom">My own table</option></select>
+ <label for="table">Table with schema</label>
+ <input id="table" spellcheck="false" placeholder="public.notes">
+ <div class="pair"><div><label for="id">Row ID</label><input id="id" spellcheck="false"></div>
+ <div><label for="owner">Owner ID</label><input id="owner" spellcheck="false"></div></div>
+ <label for="field">Editable text column</label><input id="field" spellcheck="false">
+ <details id="more"><summary>Extra test fields</summary><p>Required values for both fictional rows, as JSON.</p><textarea aria-label="Extra fields" id="extra" rows="3" spellcheck="false">{}</textarea></details>
+ <div class="versions"><button id="baseline">Before SQL</button><button id="edit">After SQL</button></div>
+ <div class="hint" id="sourceInfo">Example loaded</div>
+</section>
+<section class="card matrix">
+ <div class="row"><div class="step">02 &nbsp; Expected permissions</div>
+ <button id="useGuide">Use guided plan</button></div>
+ <h2>One owner, four perspectives</h2>
+ <p>Choose who can act on the owner’s data. Click any cell to switch between allow and block.</p>
+ <p id="tip" hidden>In this exercise, the plan says an admin should be blocked from reading. Run the tests to compare that expectation with the notes policy.</p><table><thead><tr><th>Role</th><th>Read</th><th>Create</th><th>Edit</th><th>Delete</th></tr></thead><tbody id="matrix"></tbody></table>
+ <p class="note"><strong>Create</strong> means adding a new row assigned to the same owner. Admin is a separate user with an admin claim, never a service key.</p>
+ <div id="why" hidden></div><div class="action"><button class="primary" id="run">Run 16 checks &nbsp; →</button><button id="preview">Preview tests</button></div>
+</section>
+</div>
+</fieldset>
+<div id="alert" role="alert" hidden></div>
+<section class="card results" id="results">
+<div class="step">03 &nbsp; Results</div>
+<div class="row"><h2 id="status" aria-live="polite">Ready to run</h2>
+ <div class="controls"><button id="md" hidden>GitHub summary</button><button id="filter" hidden>Only issues</button><button id="download" hidden>Save report</button><button id="stop" hidden>Cancel</button></div></div>
+<p id="desc">Each run starts with a new in-memory database. Your live project stays untouched.</p>
+<div id="delta" hidden></div><div id="changes" hidden></div><div id="lesson" hidden><b>Why did admin access differ?</b><p>The example’s admin_review rule lets admins read. The exercise deliberately expected Block. If this is the intended rule, change Admin → Read to Allow and run again. The comparison will show that only your expectation changed.</p><button id="backTo">Return to permissions</button></div><div id="list"></div>
+</section>
+<footer>Local simulation · No project URL, credentials or real records needed. <button id="about">About &amp; licenses</button></footer>
+</main>
+<dialog id="guideImport" aria-labelledby="guideImportTitle">
+<form method="dialog"><button class="close" aria-label="Close">×</button></form>
+<h2 id="guideImportTitle">Review guided permissions</h2>
+<p>Copy your Yes and No choices into this table’s expected permissions. Your SQL and table settings stay the same. Nothing runs until you start a test.</p>
+<div class="controls"><button id="useCurrent">Current guided plan</button><button id="useSaved">Open saved plan</button></div>
+<p id="guideTarget" role="status"></p>
+<div id="guideDiff"></div>
+<div class="controls"><button id="applyGuide" class="primary">Apply choices</button><button id="cancelGuide">Cancel</button></div>
+</dialog>
+<input type="file" id="savedGuide" accept=".json" hidden>
+<dialog id="setupDialog"><form method="dialog"><button class="close" aria-label="Close">×</button></form>
+<h2 id="sqlTitle">Local table setup</h2><p id="sqlHint"></p>
+<p>Use trusted SQL for an empty table, its grants and its policies. Leave out secrets, sign-ins, transactions and customer data. Nothing here connects to Supabase.</p>
+<div class="controls"><button id="importSql">Open SQL files</button><button id="exportSql">Save SQL file</button><button id="copyAfter">Copy from After</button></div>
+<p id="fileOrder" role="status"></p><textarea id="sql" aria-label="Setup SQL" rows="15" spellcheck="false"></textarea>
+<div class="controls"><button class="primary" id="apply">Use this SQL</button><button id="discard">Cancel</button><button id="removeBase">Remove comparison</button></div></dialog>
+<dialog id="recent"><form method="dialog"><button class="close" aria-label="Close">×</button></form>
+<h2>Recent runs</h2><p>Up to eight completed runs stay in this tab until you reload or clear history. Restore replaces unsaved edits and loads the previous setup without running it.</p>
+<div id="runs"></div><button id="clear">Clear history</button></dialog>
+<dialog id="guide"><form method="dialog"><button class="close" aria-label="Close">×</button></form>
+<h2>See an access change</h2>
+<p>Use <b>Compare · Owner-only notes</b>. Click <b>Compare 16 permissions</b>. The new policy removes admin read access. The other 15 checks should stay unchanged. Green results mean that the proposed version matches your plan.</p>
+<p><b>Before SQL</b> and <b>After SQL</b> are two complete local setups for the same table and column names. Each gets its own temporary database. Select several SQL files to load them in filename order. Review the order and contents before running. Use <b>Remove comparison</b> for one version only.</p>
+<p><b>GitHub summary</b> saves a Markdown file you can review before sharing. It contains the table name and results, without the SQL or sample row values. It does not post anything.</p>
+<p>Use <strong>History</strong> to restore a recent setup in this tab. Press Ctrl or ⌘ + Enter to run and Ctrl or ⌘ + S to download the current project.</p><h2>Try one version</h2><p>For a guided example, choose <b>Walkthrough · One mismatch</b> and run all 16 checks. Or try the following by hand.</p>
+<ol><li>Keep <b>Private notes</b> selected. Run the checks. All 16 expectations should match.</li>
+<li>Switch <b>Other member → Read</b> to Allow. Run again. You should see one mismatch because the database still keeps those notes private.</li>
+<li>Switch that cell back to Block. To see a different example, choose <b>Shared tasks</b>.</li></ol>
+<h2>Use your own table</h2>
+<p>Once your table is ready, choose <b>Use guided plan</b> to preview choices from Guided mode or a saved access-plan.json. Only the 16 expected permissions are copied. Check the target table and role meanings before applying.</p>
+<p>Choose <b>My own table</b>. Open the SQL editor and paste the relevant parts of a local project migration, or edit the starter text. Use a regular table with a UUID primary key, UUID owner and editable text column. Fill in the actual column names and supply any other required fields under Extra test fields.</p>
+<p>We supply <code>anon</code>, <code>authenticated</code>, <code>auth.uid()</code>, <code>auth.role()</code> and <code>auth.jwt()</code>. The admin has <code>app_metadata.role = admin</code>. The owner ID is <code>10000000-0000-4000-8000-000000000001</code>. The other member and admin have the same prefix ending in 002 and 003. A minimal auth.users fixture contains three fake IDs, email addresses and app metadata. It does not provide the Supabase Storage service, hosted extensions or real login.</p>
+<p><b>Save project</b> keeps the matrix, SQL, fictional values and last completed check outcomes in one JSON file. Open project loads it without running it. Review any SQL before you run it. A saved comparison is for reference only. Changing the target table or its sample fields starts a new comparison. Closing the tab or switching examples discards unsaved edits.</p>
+<p>A match covers only these examples. Real sign-in, file downloads, token validation, and applications with different membership rules need their own tests.</p></dialog>
+<dialog id="tests"><form method="dialog"><button class="close" aria-label="Close">×</button></form><h2>Generated checks</h2><p>Each query uses fictional values. Each write is rolled back.</p><div class="controls"><button id="load">Open plan</button><button id="save">Save plan only</button></div><div id="queries"></div></dialog>
+<dialog id="license"><form method="dialog"><button class="close" aria-label="Close">×</button></form><h2>Supabase RLS Planner 3.4</h2><p>Independent educational software. Runs PostgreSQL locally through PGlite. No affiliation with Supabase.</p><pre><!--LICENSE--></pre></dialog>
+<dialog id="scanDialog" aria-labelledby="scanTitle"><form method="dialog"><button class="close" aria-label="Close">×</button></form>
+<h2 id="scanTitle">Check a whole project</h2><p>Open every .sql file from your project’s <b>supabase/migrations</b> folder. Each table is checked in a new in-memory database for the most common mistakes. Nothing is uploaded.</p>
+<div class="controls"><button id="scanImport">Open SQL files</button><label class="check"><input type="checkbox" id="scanDefaults" checked> Use Supabase’s default table permissions</label></div>
+<textarea id="scanSql" aria-label="Project SQL" rows="8" spellcheck="false" placeholder="Or paste the project SQL here"></textarea>
+<div class="controls"><button class="primary" id="scanRun">Check every table</button><button id="scanSave" hidden>Save report</button></div>
+<p id="scanStatus" role="status"></p><div id="scanOut"></div></dialog>
+<input type="file" id="scanFile" multiple accept=".sql,.txt" hidden>
+<input type="file" id="projectFile" accept=".json" hidden><input type="file" id="planFile" accept=".json" hidden><input type="file" id="sqlFile" multiple accept=".sql,.txt" hidden>
+<script>/*DATA*/</script><script type="module">/*CODE*/</script></body></html>

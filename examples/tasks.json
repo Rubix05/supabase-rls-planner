@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "table": "workshop.tasks",
+  "id": "task_id",
+  "owner": "creator",
+  "field": "title",
+  "extra": {"category": "home"},
+  "expect": {
+    "guest":  [false, false, false, false],
+    "owner":  [true,  true,  true,  true],
+    "member": [true,  false, false, false],
+    "admin":  [true,  false, false, true]
+  }
+}
