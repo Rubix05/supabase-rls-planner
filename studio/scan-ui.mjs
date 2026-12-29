@@ -54,7 +54,7 @@ export function setupScan({ source, assets, download }) {
       out.append(
         el(
           'p',
-          `${callable.length} ${callable.length === 1 ? 'function' : 'functions'} can be run by any signed-in person and skip row rules, so each must check who is calling: ${callable.map((f) => f.name.replace(/\(.*/, '')).join(', ')}.`,
+          `${callable.length} ${callable.length === 1 ? 'function' : 'functions'} can be run by any signed-in person and ${callable.length === 1 ? 'skips' : 'skip'} row rules, so each must check who is calling: ${callable.map((f) => f.name.replace(/\(.*/, '')).join(', ')}.`,
           'finding info',
         ),
       );
@@ -82,10 +82,11 @@ export function setupScan({ source, assets, download }) {
         );
     }
     const c = r.checked;
+    const n = (count, word) => count + ' ' + word + (count === 1 ? '' : 's');
     out.append(
       el(
         'p',
-        `Checked ${s.tables} tables, ${c.functions} functions, ${c.views} views and ${c.buckets} storage buckets. Not covered: sign-in settings, keys and app code. “No problems found” means these checks passed. It does not mean the app is secure.`,
+        `Checked ${n(s.tables, 'table')}, ${n(c.functions, 'function')}, ${n(c.views, 'view')} and ${n(c.buckets, 'storage bucket')}. Not covered: sign-in settings, keys and app code. “No problems found” means these checks passed. It does not mean the app is secure.`,
         'hint',
       ),
     );

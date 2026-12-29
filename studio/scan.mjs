@@ -81,7 +81,7 @@ export async function scanProject(db, sql, { supabaseDefaults = true, staff = []
         from pg_class c join pg_namespace n on n.oid = c.relnamespace
         where c.relkind in ('r','p') and n.nspname not like 'pg\\_%'
           and n.nspname not in ('information_schema','auth','storage','extensions','cron')
-        order by 2`)
+        order by 3`)
     ).rows;
     const claimsFor = (role) =>
       role === 'anon'
@@ -218,7 +218,10 @@ export async function scanProject(db, sql, { supabaseDefaults = true, staff = []
             acts: acts.map((a) => verbs[a]),
             level: writes && !soft ? 'high' : 'medium',
             text:
-              `Rule "${p.name}" lets ${people(unique(wide.map((w) => w.role)))} ${list(acts.map((a) => verbs[a]))} every row.` +
+              `Rule "${p.name}" lets ${people(unique(wide.map((w) => w.role)))} ` +
+              (acts.some((a) => a !== 'INSERT')
+                ? `${list(acts.filter((a) => a !== 'INSERT').map((a) => verbs[a]))} every row${adds ? ' and add rows' : ''}.`
+                : 'add rows.') +
               (writes
                 ? ''
                 : adds

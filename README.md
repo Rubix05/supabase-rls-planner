@@ -35,6 +35,10 @@ The owner is the person the item belongs to. Create means creating another item 
 
 Point the planner at every SQL file in a project and it checks each table, function, view and storage bucket for the mistakes behind most real data leaks. Tables arrived in 3.4. Functions, views, file storage and the last three table checks arrived in 3.5. The two-account test arrived in 3.6. Version 3.7 closed a list of gaps found by stress-testing these checks, described under [What 3.7 fixed](#what-37-fixed).
 
+![The project check grading five tables, a view and a storage bucket in a made-up client portal](docs/project-check.png)
+
+The picture shows [a made-up client portal](examples/project-check.sql) with three planted mistakes and one open sign-up form. Open that file to try it yourself.
+
 **In the app:** select **Developer mode**, then **Check whole project**. Choose **Open SQL files** and pick every file in your project's `supabase/migrations` folder, or paste the SQL. Select **Check every table**. **Save report** downloads the result as a Markdown file.
 
 **From a terminal:**
@@ -179,7 +183,7 @@ npm run build
 npm run check
 npm run check -- examples/tasks.json examples/tasks.sql
 npm run --silent review
-npm run --silent scan -- examples/notes.sql
+npm run --silent scan -- examples/project-check.sql   # exits with 1: the example has planted mistakes
 npm run test:studio
 npm test
 npm run test:harness
