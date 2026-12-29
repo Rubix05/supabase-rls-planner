@@ -3,6 +3,7 @@
 // to a live database. A clean result means these checks passed, not that an app is secure.
 import { boot, users } from './engine.mjs';
 import { checkAccounts } from './accounts.mjs';
+import { splitSql, bare } from './sqlsplit.mjs';
 
 // Just enough of a Supabase project for typical migrations to load.
 const platform = `
@@ -51,6 +52,11 @@ const defaults = `
  alter default privileges in schema public grant all on sequences to anon, authenticated, service_role;
  alter default privileges in schema public grant all on functions to anon, authenticated, service_role;
 `;
+// Lines that set up a session or name an owner. They do not change who can reach data.
+const harmless =
+  /^(SET\b|RESET\b|COMMENT ON\b|SELECT\s+pg_catalog\.set_config\b|CREATE\s+EXTENSION\b|ALTER\s+EXTENSION\b|(ALTER|CREATE)\s+PUBLICATION\b|ALTER\s+DEFAULT\s+PRIVILEGES\b|(ALTER|CREATE)\s+ROLE\b|CREATE\s+SCHEMA\b|(ALTER|CREATE)\s+EVENT\s+TRIGGER\b|ALTER\s+[A-Z ]+?\s+(ONLY\s+)?[^\s]+(\s*\([^)]*\))?\s+OWNER\s+TO\b)/i;
+const platformSchema = /\b"?(auth|storage|extensions|graphql|graphql_public|vault|realtime|pgsodium|pgbouncer|net|supabase_functions|supabase_migrations|cron)"?\./i;
+const head = (statement) => bare(statement).replace(/\s+/g, ' ').slice(0, 90);
 const roles = ['anon', 'authenticated'];
 const commands = { r: 'SELECT', a: 'INSERT', w: 'UPDATE', d: 'DELETE' };
 const verbs = { SELECT: 'view', INSERT: 'create', UPDATE: 'edit', DELETE: 'delete' };
@@ -64,16 +70,43 @@ const people = (who) =>
     : 'any signed-in person';
 const unique = (items) => [...new Set(items)];
 
-export async function scanProject(db, sql, { supabaseDefaults = true, staff = [] } = {}) {
+export async function scanProject(db, sql, { supabaseDefaults, staff = [], fromExport = false } = {}) {
   if (typeof sql !== 'string' || !sql.trim()) throw Error('Add the project SQL first.');
   if (sql.length > 250000) throw Error('Use project SQL under 250,000 characters.');
+  // An export made from a live database (pg_dump) already lists every permission it has.
+  const looksExported =
+    /^-- PostgreSQL database dump/m.test(sql) ||
+    /pg_catalog\.set_config\('search_path'/.test(sql) ||
+    (/^SET statement_timeout = 0;/m.test(sql) && /\bOWNER TO\b/.test(sql));
+  const source = fromExport || looksExported ? 'export' : 'files';
+  supabaseDefaults = supabaseDefaults ?? source !== 'export';
+  if (source === 'export') supabaseDefaults = false;
   let extensions = 0;
-  const text = sql.replace(/create\s+extension\b[^;]*;/gi, () => (extensions++, ''));
+  const leftOut = [];
   let stage = 'Prepare the local database';
   try {
-    await db.exec(boot + platform + (supabaseDefaults ? defaults : '') + ' set search_path = "$user", public, extensions;');
+    const path = ' set search_path = "$user", public, extensions;';
+    await db.exec(boot + platform + (supabaseDefaults ? defaults : '') + path);
     stage = 'Load the project SQL';
-    await db.exec(text);
+    for (const statement of splitSql(sql)) {
+      const first = bare(statement);
+      if (/^CREATE\s+EXTENSION\b/i.test(first)) {
+        extensions++;
+        continue;
+      }
+      try {
+        await db.exec(statement);
+      } catch (e) {
+        const missingRole = e.code === '42704' && /^(GRANT|REVOKE)\b/i.test(first) && /role "([^"]+)" does not exist/.exec(e.message);
+        if (missingRole) leftOut.push(`A permission for the role ${missingRole[1]}, which the stand-in database does not have: ${head(statement)}`);
+        else if (harmless.test(first.slice(0, 300))) continue;
+        else if (platformSchema.test(first.slice(0, 200)) && !/^CREATE\s+POLICY\b/i.test(first))
+          leftOut.push(`A line about a built-in Supabase area: ${head(statement)}`);
+        else throw Error(`${head(statement)} … failed: ${e.message.split('\n')[0].slice(0, 200)}`);
+      }
+    }
+    // An export switches several session settings off. Put back what the checks rely on.
+    await db.exec('reset all;' + path);
     stage = 'Read the tables';
     const found = (
       await db.query(`
@@ -563,6 +596,8 @@ export async function scanProject(db, sql, { supabaseDefaults = true, staff = []
     const count = (g) => tables.filter((t) => t.grade === g).length;
     const others = [...functions, ...views, ...storage];
     return {
+      source,
+      leftOut,
       supabaseDefaults,
       summary: {
         tables: tables.length,
@@ -601,9 +636,11 @@ export function scanMarkdown(r) {
     '',
     `Functions, views and file storage · ${s.otherWeak} weak · ${s.otherReview} to review`,
     '',
-    r.supabaseDefaults
-      ? 'Checked the way Supabase has set up new tables by default: the app roles start with full table permission unless your SQL takes it away.'
-      : 'Checked with only the table permissions your SQL grants.',
+    r.source === 'export'
+      ? 'Read as an export of a live database. Only the permissions written in the export count.'
+      : r.supabaseDefaults
+        ? 'Checked the way Supabase has set up new tables by default: the app roles start with full table permission unless your SQL takes it away.'
+        : 'Checked with only the table permissions your SQL grants.',
     '',
     '| Table | Result | Row-level security | Rules |',
     '| --- | --- | --- | --- |',
@@ -667,6 +704,13 @@ export function scanMarkdown(r) {
           '',
         );
     }
+  }
+  if (r.source === 'export' && !r.checked.storageRules)
+    lines.push('## File storage', '', 'This export has no file storage rules, so storage was not checked. Storage rules live in the storage schema. Include it in the export to check them.', '');
+  if (r.leftOut?.length) {
+    lines.push('## Left out', '', 'These lines could not be used, so the result does not reflect them:', '');
+    for (const x of r.leftOut.slice(0, 40)) lines.push('- ' + x.replaceAll('|', '/'));
+    lines.push('');
   }
   const c = r.checked;
   lines.push(

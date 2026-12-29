@@ -13,12 +13,13 @@ try {
     return i >= 0;
   };
   const json = flag('--json'),
-    plain = flag('--no-supabase-defaults');
+    plain = flag('--no-supabase-defaults'),
+    fromExport = flag('--export');
   const at = args.indexOf('--staff');
   const staff = at >= 0 ? (args.splice(at, 2)[1] ?? '').split(',').filter(Boolean) : [];
   if (args.length !== 1 || args[0].startsWith('--'))
     throw Error(
-      'Usage: npm run scan -- <folder of .sql files or one .sql file> [--staff public.staff] [--json] [--no-supabase-defaults]',
+      'Usage: npm run scan -- <folder of .sql files or one .sql file> [--staff public.staff] [--export] [--json] [--no-supabase-defaults]',
     );
   const path = args[0];
   let sql;
@@ -34,7 +35,7 @@ try {
   const db = new PGlite();
   let report;
   try {
-    report = await scanProject(db, sql, { supabaseDefaults: !plain, staff });
+    report = await scanProject(db, sql, { supabaseDefaults: plain ? false : undefined, staff, fromExport });
   } finally {
     await db.close();
   }

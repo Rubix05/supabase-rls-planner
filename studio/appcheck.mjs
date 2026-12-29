@@ -177,13 +177,8 @@ function checkSettings(text) {
 
 // What the project's hosting files ask the host to send with every page.
 const hostFile = /(^|\/)(_headers|netlify\.toml|vercel\.json|firebase\.json|staticwebapp\.config\.json|next\.config\.(js|mjs|ts|cjs)|nuxt\.config\.(js|ts)|svelte\.config\.js|wrangler\.(toml|jsonc?))$/;
-function checkHeaders(files) {
-  const hosts = files.filter((f) => hostFile.test(f.path) && !builtFolder.test(f.path.replace(/^public\//, '')));
-  if (!hosts.length) return { files: [], findings: [] };
-  const text = hosts.map((f) => f.text).join('\n');
-  const pages = files.filter((f) => /(^|\/)index\.html$/.test(f.path)).map((f) => f.text).join('\n');
-  const has = (name) => new RegExp(name, 'i').test(text);
-  const policy = has('content-security-policy') || /http-equiv=["']?content-security-policy/i.test(pages);
+// Shared by the file check and the live site check. `has(name)` says whether a header is set.
+export function headerFindings(has, policy) {
   const findings = [];
   const add = (id, level, message) => findings.push({ id, level, text: message });
   if (!policy)
@@ -193,6 +188,16 @@ function checkHeaders(files) {
   if (!has('x-content-type-options')) add('no_sniff_guard', 'info', 'X-Content-Type-Options is not set. It stops browsers from guessing a file’s type.');
   if (!has('referrer-policy')) add('no_referrer_policy', 'info', 'Referrer-Policy is not set, so full page addresses can be passed to other sites.');
   if (!has('strict-transport-security')) add('no_https_only', 'info', 'Strict-Transport-Security is not set here. Many hosts add it themselves.');
+  return findings;
+}
+function checkHeaders(files) {
+  const hosts = files.filter((f) => hostFile.test(f.path) && !builtFolder.test(f.path.replace(/^public\//, '')));
+  if (!hosts.length) return { files: [], findings: [] };
+  const text = hosts.map((f) => f.text).join('\n');
+  const pages = files.filter((f) => /(^|\/)index\.html$/.test(f.path)).map((f) => f.text).join('\n');
+  const has = (name) => new RegExp(name, 'i').test(text);
+  const policy = has('content-security-policy') || /http-equiv=["']?content-security-policy/i.test(pages);
+  const findings = headerFindings(has, policy);
   return { files: hosts.map((f) => f.path).sort(), findings };
 }
 

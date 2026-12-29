@@ -1,8 +1,8 @@
-# Supabase RLS Planner 3.9
+# Supabase RLS Planner 4.0
 
 **Plan who can view, create, edit, or delete data in your Supabase app. Test row-level security (RLS) policies offline with fictional users.**
 
-**[Get the offline app](dist/supabase-rls-planner.html)** · [Try a one-minute example](#try-it-without-writing-code) · [Check a whole project](#check-a-whole-project) · [Check app files](#check-app-files) · [Test your own rules](#developer-mode)
+**[Get the offline app](dist/supabase-rls-planner.html)** · [Try a one-minute example](#try-it-without-writing-code) · [Check a whole project](#check-a-whole-project) · [Check app files](#check-app-files) · [Check a live app](#check-a-live-app) · [Test your own rules](#developer-mode)
 
 On GitHub, open the offline app link above and choose **Download raw file**. Open the downloaded HTML in a desktop browser. No account or installation required.
 
@@ -141,6 +141,53 @@ npm run --silent app -- path/to/your-project --online   # also look up add-on pa
 
 Limits. Keys are found by shape, so an unusual key can be missed and a look-alike can be flagged. Dependency folders, images and files over 5 MB are skipped. Only npm's `package-lock.json` is read, not other lock files. A known hole in a package does not always mean your app can be attacked through it. The command exits with 0 when nothing is Weak, 1 when something is, and 2 when the folder could not be read. See the [tests](studio/appcheck.test.mjs).
 
+## Check a live app
+
+New in 4.0. Use this only on an app you own or have permission to test.
+
+Project files show what was intended. The live app can differ: a rule edited in the dashboard, a table added by hand, a permission changed and never written down. There are two checks, and neither one probes the live app.
+
+### Test a copy of the live database
+
+You export the live database's **structure**: its tables, rules, functions and permissions, with no rows of data. The planner loads that copy into its stand-in database and runs every check from [Check a whole project](#check-a-whole-project), including the two-account test. The live app is read once, by you, with your own database password. The planner never connects to it.
+
+1. Install the [Supabase CLI](https://supabase.com/docs/guides/local-development/cli/getting-started) and Docker, which the export command uses.
+2. Export the structure. The command needs your database password and prints which database it is reading.
+
+   ```sh
+   supabase db dump --remote=YOUR_PROJECT_REF -f live-export.sql
+   ```
+
+   To include file storage rules, export those schemas by name:
+
+   ```sh
+   supabase db dump --remote=YOUR_PROJECT_REF --schema public,storage -f live-export.sql
+   ```
+
+3. Check the export. In the app, choose **Check whole project** and open `live-export.sql`. Or from a terminal:
+
+   ```sh
+   npm run --silent scan -- live-export.sql
+   ```
+
+The planner recognises an export by its opening lines. Add `--export` if yours is not recognised. For an export, only the permissions written in it count, because a live database lists every permission it has. Lines that only set up a session or name an owner are skipped. Lines that could not be used, such as a permission for a role the stand-in database does not have, are listed under **Left out** so you know what the result does not reflect. Any other line that fails stops the check with the reason.
+
+An export holds table, column, function and rule names. It holds no rows, but treat it as private anyway and keep it out of shared folders. [A made-up export](examples/live-export.sql) is included to try, produced from the example project with `pg_dump`. See the [tests](studio/export.test.mjs).
+
+Limits. The copy runs in a stand-in database, not on Supabase, so anything that depends on a missing extension is left out. The export reflects the moment you made it. Settings kept outside the database, such as sign-in options and which schemas the data API exposes, are not in it.
+
+### What the live website sends
+
+```sh
+npm run --silent site -- https://your-site.example
+```
+
+This makes two ordinary page requests to the address, the same as a visitor's browser, and reads the replies. It reports the safety headers the site really sends, whether the plain `http` address moves visitors on to `https`, cookies sent without protection (by name, never by value), and whether the site announces its software version. It does not crawl, sign in, send data or try anything. Results are Review or Note, never Weak, because headers are a second line of defence. See the [tests](studio/site.test.mjs).
+
+### What is deliberately not here
+
+This tool does not write to a live app, test a list of sites, or look for keys on a live website. A check that asks a live app what a stranger can read was left out: the export above answers the same question without touching the app, and cannot be aimed at an app you do not control.
+
 ## Developer mode
 
 Select **Developer mode** at the top. Load a local project or choose a table and prepare its rules. Click **Use guided plan** to preview changes for that table. Choose the current plan or open a saved **access-plan.json**. Check that the record and roles match what you intend, then click **Apply choices**. This copies only the 16 expected answers. The SQL and table settings stay intact. Run the checks separately.
@@ -217,7 +264,9 @@ npm run check -- examples/tasks.json examples/tasks.sql
 npm run --silent review
 npm run --silent scan -- examples/project-check.sql   # exits with 1: the example has planted mistakes
 npm run --silent app -- .
-npm run --silent app -- . --online   # the only command here that uses the network
+npm run --silent app -- . --online   # uses the network: looks up package names and versions
+npm run --silent scan -- examples/live-export.sql   # exits with 1: a made-up live export with planted mistakes
+npm run --silent site -- https://example.com   # uses the network: two page requests
 npm run test:studio
 npm test
 npm run test:harness
